@@ -1,0 +1,64 @@
+{
+  "name": "theseoagent-mcp",
+  "version": "1.0.0",
+  "mcpName": "io.github.jeremy665/theseoagent-mcp",
+  "description": "MCP server for The SEO Agent: keyword research, SEO audits, article generation and CMS publishing as native tool calls.",
+  "license": "MIT",
+  "homepage": "https://www.theseoagent.ai/connect/mcp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeremy665/theseoagent-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jeremy665/theseoagent-mcp/issues"
+  },
+  "author": {
+    "name": "The SEO Agent",
+    "email": "jeremy@theseoagent.ai"
+  },
+  "type": "module",
+  "bin": {
+    "theseoagent-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "seo",
+    "seo-mcp",
+    "seo-api",
+    "keyword-research",
+    "seo-audit",
+    "autoblogging",
+    "claude",
+    "cursor",
+    "theseoagent"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "smoke": "node scripts/smoke.mjs",
+    "prepublishOnly": "npm run build",
+    "clean": "node -e \"for (const d of ['dist', '.turbo']) require('node:fs').rmSync(d, { recursive: true, force: true })\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^3.25.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "^5.7.2"
+  }
+}
