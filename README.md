@@ -1,5 +1,7 @@
 # theseoagent-mcp
 
+[![theseoagent-mcp MCP server](https://glama.ai/mcp/servers/jeremy665/theseoagent-mcp/badges/score.svg)](https://glama.ai/mcp/servers/jeremy665/theseoagent-mcp)
+
 [The SEO Agent](https://www.theseoagent.ai) as MCP tools. Plug it into Claude Code, Claude Desktop, or Cursor and your agent can run real keyword research, deep SEO audits, daily fact-checked article generation, and one-click CMS publishing as native tool calls.
 
 No scraping, no estimates. The tools hit the same live API the product runs on: real keyword data, full-crawl audits with AI-content scoring, articles that go through a fact-check and quality gate before they exist, and native publishing to WordPress, Webflow, Shopify, Wix, Ghost, or a webhook.
