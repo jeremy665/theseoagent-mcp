@@ -1,0 +1,31 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.jeremy665/theseoagent-mcp",
+  "description": "MCP server for The SEO Agent: keyword research, SEO audits, cited articles, and CMS publishing.",
+  "websiteUrl": "https://www.theseoagent.ai/connect/mcp",
+  "repository": {
+    "url": "https://github.com/jeremy665/theseoagent-mcp",
+    "source": "github",
+    "id": "1473776009"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "theseoagent-mcp",
+      "version": "1.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "description": "Your The SEO Agent API key (sk_live_...) from theseoagent.ai/settings/api-keys",
+          "isRequired": true,
+          "format": "string",
+          "isSecret": true,
+          "name": "THESEOAGENT_API_KEY"
+        }
+      ]
+    }
+  ]
+}
