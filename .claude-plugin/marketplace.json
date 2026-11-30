@@ -1,0 +1,39 @@
+{
+  "name": "theseoagent",
+  "owner": {
+    "name": "The SEO Agent",
+    "url": "https://www.theseoagent.ai"
+  },
+  "metadata": {
+    "description": "Technical SEO and AI Search (AEO) audit skills and MCP tools for Claude Code.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "theseoagent-seo-audit",
+      "description": "Technical SEO and AI Search (AEO) audit workflow for Claude Code: crawlability, robots.txt, sitemaps, llms.txt, canonicals, schema, and Core Web Vitals. Works standalone and pairs with theseoagent-mcp.",
+      "version": "1.0.0",
+      "author": {
+        "name": "The SEO Agent",
+        "url": "https://www.theseoagent.ai"
+      },
+      "homepage": "https://www.theseoagent.ai/connect/mcp",
+      "repository": "https://github.com/jeremy665/theseoagent-mcp",
+      "license": "MIT",
+      "keywords": [
+        "seo",
+        "aeo",
+        "technical-seo",
+        "site-audit",
+        "llms-txt",
+        "schema",
+        "mcp"
+      ],
+      "category": "sales-marketing",
+      "source": "./",
+      "skills": [
+        "./skills/seo-aeo-audit"
+      ]
+    }
+  ]
+}
