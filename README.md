@@ -8,6 +8,18 @@ No scraping, no estimates. The tools hit the same live API the product runs on: 
 
 ## Install
 
+### Claude.ai & Claude Desktop (1-click official connector, recommended)
+
+**Live in the official Claude Directory:** install [The SEO Agent in the Claude Directory](https://claude.ai/directory/connectors/the-seo-agent) with OAuth 2.1 (zero Node setup, zero API keys to copy, 23 live tools covering Google Search Console, technical audits, keyword volume, AI visibility, and confirmed CMS publishing).
+
+Or connect manually via Streamable HTTP OAuth 2.1 in Claude, ChatGPT, or any compatible MCP client using the hosted endpoint:
+
+```text
+https://www.theseoagent.ai/mcp
+```
+
+### Local stdio CLI (Claude Code, Claude Desktop, Cursor)
+
 You need Node 18+ and an API key (see [Getting a key](#getting-a-key)).
 
 ### Claude Code
