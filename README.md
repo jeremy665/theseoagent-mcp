@@ -1,6 +1,7 @@
 # theseoagent-mcp
 
 [![theseoagent-mcp MCP server](https://glama.ai/mcp/servers/jeremy665/theseoagent-mcp/badges/score.svg)](https://glama.ai/mcp/servers/jeremy665/theseoagent-mcp)
+[![Theseoagent Mcp score on AI Agents Listing](https://aiagentslisting.com/theseoagent-mcp/badge.svg?variant=score)](https://aiagentslisting.com/mcp/theseoagent-mcp)
 
 [The SEO Agent](https://www.theseoagent.ai) as MCP tools. Plug it into Claude Code, Claude Desktop, or Cursor and your agent can run real keyword research, deep SEO audits, daily fact-checked article generation, and one-click CMS publishing as native tool calls.
 
