@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "the-seo-agent",
+  "version": "1.0.0",
+  "description": "Live Google Search Console quick wins, technical SEO audits, keyword volume, AI visibility, and confirmed CMS publishing.",
+  "author": {
+    "name": "The SEO Agent",
+    "email": "jeremy@theseoagent.ai",
+    "url": "https://www.theseoagent.ai"
+  },
+  "homepage": "https://www.theseoagent.ai/connect/mcp",
+  "repository": "https://github.com/jeremy665/theseoagent-mcp",
+  "license": "MIT",
+  "keywords": [
+    "seo",
+    "aeo",
+    "google-search-console",
+    "keyword-research",
+    "site-audit",
+    "cms-publishing",
+    "content-marketing"
+  ]
+}
