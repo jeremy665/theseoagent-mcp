@@ -1,14 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.jeremy665/theseoagent-mcp",
-  "description": "SEO automation MCP: technical audits, GSC quick wins, real keyword volume, and CMS publishing.",
+  "description": "SEO automation MCP: 23 tools for audits, Search Console quick wins, keyword data, and CMS publish.",
   "websiteUrl": "https://www.theseoagent.ai/connect/mcp",
   "repository": {
     "url": "https://github.com/jeremy665/theseoagent-mcp",
     "source": "github",
     "id": "1473776009"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "packages": [
     {
       "registryType": "npm",
@@ -33,6 +33,22 @@
     {
       "type": "streamable-http",
       "url": "https://www.theseoagent.ai/mcp"
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://pub-7b7e113230d048bdbf14e823d5e6437b.r2.dev/connector-store-assets/b3357fe0-1d05-42f8-8203-0c00bf1d7129.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    },
+    {
+      "src": "https://www.theseoagent.ai/icon-tile.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
     }
   ]
 }
