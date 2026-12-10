@@ -1,6 +1,6 @@
 {
   "name": "theseoagent",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Technical SEO and AI Search (AEO) audits, live keyword research, fact-checked article generation, and CMS publishing via The SEO Agent MCP server.",
   "mcpServers": {
     "theseoagent": {
@@ -10,7 +10,7 @@
         "theseoagent-mcp"
       ],
       "env": {
-        "SEOAGENT_API_KEY": "${SEOAGENT_API_KEY}"
+        "THESEOAGENT_API_KEY": "${THESEOAGENT_API_KEY}"
       }
     }
   },
