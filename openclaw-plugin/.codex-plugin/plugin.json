@@ -1,0 +1,15 @@
+{
+  "name": "openclaw-the-seo-agent",
+  "description": "Connect your The SEO Agent workspace via OAuth 2.1 for live Google Search Console quick wins, technical SEO audits, real monthly keyword volume, AI search visibility scans, brand-aligned briefs, and confirmed CMS publishing.",
+  "version": "1.0.0",
+  "skills": "./",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "The SEO Agent",
+    "defaultPrompt": [
+      "Show my SEO workspace status, site audit score, and biggest page-2 quick wins right now.",
+      "Check monthly search volume and difficulty for 'claude seo' and 'seo mcp server'.",
+      "Pull an article brief for my next planned keyword and save a workspace draft."
+    ]
+  }
+}

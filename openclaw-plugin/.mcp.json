@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "the-seo-agent": {
+      "url": "https://www.theseoagent.ai/mcp",
+      "description": "Connect your The SEO Agent workspace via OAuth 2.1 for live Search Console quick wins, technical SEO audits, real monthly keyword volume, AI search visibility scans, brand-aligned briefs, and confirmed CMS publishing.",
+      "auth": "oauth",
+      "type": "http"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "name": "openclaw-the-seo-agent",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Official OpenClaw plugin and skill for The SEO Agent (theseoagent.ai): live Google Search Console rankings and quick wins, technical SEO audits, real monthly keyword volume, AI search visibility scans, brand-aligned briefs, workspace drafts, and confirmed CMS publishing over OAuth 2.1 remote MCP.",
+  "homepage": "https://www.theseoagent.ai/connect/mcp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeremy665/theseoagent-mcp.git",
+    "directory": "openclaw-plugin"
+  },
+  "license": "MIT",
+  "keywords": [
+    "openclaw",
+    "clawhub",
+    "mcp",
+    "seo",
+    "aeo",
+    "search-console",
+    "keyword-research",
+    "site-audit",
+    "content-marketing",
+    "theseoagent"
+  ],
+  "files": [
+    ".codex-plugin/plugin.json",
+    ".mcp.json",
+    "openclaw.plugin.json",
+    "assets/icon.png",
+    "SKILL.md",
+    "README.md",
+    "LICENSE"
+  ]
+}
