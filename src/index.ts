@@ -1,42 +1,73 @@
 #!/usr/bin/env node
 /**
- * theseoagent-mcp: stdio MCP server exposing The SEO Agent's public REST API
- * (https://www.theseoagent.ai/api/v1) as MCP tools.
+ * theseoagent-mcp v2.0.0
  *
- * IMPORTANT: stdout is the JSON-RPC protocol channel. All diagnostics go to stderr.
+ * Dual-mode binary:
+ * - Default (no args or "serve"): starts the stdio MCP server exposing 26 tools
+ *   (3 free zero-key local SEO/AEO tools + 23 hosted workspace tools).
+ *   IMPORTANT: stdout is the JSON-RPC protocol channel. All diagnostics go to stderr.
+ * - CLI subcommands:
+ *   theseoagent-mcp audit <url> [--json]
+ *   theseoagent-mcp ai-check <url> [--json]
+ *   theseoagent-mcp compare <url> <comp1> [comp2] [comp3] [--json]
+ *   theseoagent-mcp --help | --version
  */
 
-import { createRequire } from 'node:module'
+import { createRequire } from "node:module";
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { registerTools } from './tools.js'
+import { runCli } from "./cli.js";
+import { CLAUDE_CONNECTOR_URL, getApiKey } from "./hosted-bridge.js";
+import { registerTools } from "./tools.js";
 
-// Read the version from package.json (always in the npm tarball, one level up
-// from dist/) so serverInfo.version can never drift from the published version.
-const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
+const { version } = createRequire(import.meta.url)("../package.json") as {
+  version: string;
+};
 
-async function main(): Promise<void> {
-  const server = new McpServer({
-    name: 'theseoagent',
-    version,
-  })
+const SERVER_INSTRUCTIONS = [
+  "The SEO Agent MCP server provides 26 tools: 3 free zero-key local SEO/AEO tools (quick_seo_audit, check_ai_crawlers, compare_seo_pages) that run locally on any public URL immediately with no API key, plus 23 hosted workspace tools for live Google Search Console clicks and quick wins, measured keyword search volume, full-site audits, AI search visibility scans, content planning, and confirmed CMS publishing.",
+  "When THESEOAGENT_API_KEY is not set, use the 3 free local tools immediately, or connect a workspace via OAuth in Claude or by setting THESEOAGENT_API_KEY.",
+  "For workspace sessions, start with get_workspace_status. Only cite real numbers returned by tools.",
+].join(" ");
 
-  registerTools(server)
+async function startStdioServer(): Promise<void> {
+  const server = new McpServer(
+    {
+      name: "theseoagent",
+      version,
+    },
+    {
+      instructions: SERVER_INSTRUCTIONS,
+    },
+  );
 
-  if (!process.env.THESEOAGENT_API_KEY) {
+  registerTools(server, version);
+
+  if (!getApiKey()) {
     console.error(
-      '[theseoagent-mcp] THESEOAGENT_API_KEY is not set. The server will start, but tool calls will fail until you set it. Mint a key at https://www.theseoagent.ai/settings/api-keys',
-    )
+      `[theseoagent-mcp] THESEOAGENT_API_KEY is not set. 3 free local SEO/AEO tools (quick_seo_audit, check_ai_crawlers, compare_seo_pages) are ready now; set THESEOAGENT_API_KEY or connect via OAuth at ${CLAUDE_CONNECTOR_URL} to unlock all 23 workspace tools.`,
+    );
   }
 
-  const transport = new StdioServerTransport()
-  await server.connect(transport)
-  console.error('[theseoagent-mcp] ready on stdio')
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error(`[theseoagent-mcp] v${version} ready on stdio (26 tools)`);
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  if (argv.length === 0 || argv[0] === "serve") {
+    await startStdioServer();
+    return;
+  }
+
+  const exitCode = await runCli(argv, version);
+  process.exit(exitCode);
 }
 
 main().catch((err) => {
-  console.error('[theseoagent-mcp] fatal:', err)
-  process.exit(1)
-})
+  console.error("[theseoagent-mcp] fatal:", err);
+  process.exit(1);
+});

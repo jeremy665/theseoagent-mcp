@@ -1,442 +1,848 @@
 /**
- * The 7 MCP tools exposed by theseoagent-mcp.
- *
- * Every tool talks to the live REST API at https://www.theseoagent.ai/api/v1.
- * The server starts and serves tools/list even without THESEOAGENT_API_KEY;
- * tool calls without a key return a clear isError result.
+ * All 26 MCP tools exposed by theseoagent-mcp v2.0.0:
+ * - 3 free zero-key local SEO & AEO tools (run locally with SSRF protection, zero API key required)
+ * - 23 hosted workspace tools proxied cleanly over Streamable HTTP JSON-RPC to
+ *   https://www.theseoagent.ai/mcp when THESEOAGENT_API_KEY is set.
  */
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js'
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
   CallToolResult,
-  ServerNotification,
-  ServerRequest,
-} from '@modelcontextprotocol/sdk/types.js'
-import { z } from 'zod'
+  ToolAnnotations,
+} from "@modelcontextprotocol/sdk/types.js";
+import { z, type ZodRawShape } from "zod";
 
-import { ApiError, TheSeoAgentClient } from './client.js'
-import { isTerminal, pollJob, type Job } from './jobs.js'
+import { callHostedMcpTool, jsonToolResult } from "./hosted-bridge.js";
+import {
+  LocalToolError,
+  checkAiCrawlers,
+  compareSeoPages,
+  quickSeoAudit,
+} from "./local-seo.js";
 
-const KEY_URL = 'https://www.theseoagent.ai/settings/api-keys'
+export const FREE_LOCAL_TOOL_NAMES = [
+  "quick_seo_audit",
+  "check_ai_crawlers",
+  "compare_seo_pages",
+] as const;
 
-const GENERATE_TIMEOUT_MS = 20 * 60 * 1000
-const KEYWORD_RESEARCH_TIMEOUT_MS = 12 * 60 * 1000
-const AUDIT_TIMEOUT_MS = 12 * 60 * 1000
+export const HOSTED_WORKSPACE_TOOL_NAMES = [
+  "get_workspace_status",
+  "get_site_settings",
+  "update_site_settings",
+  "get_connections",
+  "research_keywords",
+  "get_content_plan",
+  "add_to_plan",
+  "update_plan_item",
+  "get_site_pages",
+  "get_article_brief",
+  "list_articles",
+  "get_article",
+  "save_article",
+  "generate_article",
+  "edit_article",
+  "publish_article",
+  "start_site_audit",
+  "get_site_audit",
+  "get_search_performance",
+  "get_search_breakdown",
+  "get_seo_opportunities",
+  "get_ai_visibility",
+  "get_job_status",
+] as const;
 
-type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>
+export const ALL_TOOL_NAMES = [
+  ...FREE_LOCAL_TOOL_NAMES,
+  ...HOSTED_WORKSPACE_TOOL_NAMES,
+] as const;
 
-function getClient(): TheSeoAgentClient | null {
-  const apiKey = process.env.THESEOAGENT_API_KEY
-  if (!apiKey || !apiKey.trim()) return null
-  return new TheSeoAgentClient({ apiKey: apiKey.trim() })
+const siteSchema = z
+  .string()
+  .optional()
+  .describe(
+    'Optional domain, URL, or site name (e.g. "acme.com"). Required only if the workspace has multiple sites.',
+  );
+
+interface HostedToolSpec {
+  name: (typeof HOSTED_WORKSPACE_TOOL_NAMES)[number];
+  title: string;
+  description: string;
+  inputSchema: ZodRawShape;
+  annotations: ToolAnnotations;
 }
 
-function jsonResult(payload: unknown, isError = false): CallToolResult {
-  return {
-    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
-    ...(isError ? { isError: true } : {}),
-  }
-}
-
-function missingKeyResult(): CallToolResult {
-  return jsonResult(
-    {
-      error: 'THESEOAGENT_API_KEY is not set',
-      fix: `Set the THESEOAGENT_API_KEY environment variable to your sk_live_... key. Mint one at ${KEY_URL}`,
+const HOSTED_TOOL_SPECS: readonly HostedToolSpec[] = [
+  // --- Workspace & Settings ---
+  {
+    name: "get_workspace_status",
+    title: "Get workspace status",
+    description:
+      "Get a fast overview of your connected website(s): latest site audit score, instant scan findings, upcoming content plan count, recent articles, AI visibility snapshot, Search Console/GA4/CMS connection status, and running jobs. Good first call when the user asks about their site's SEO.",
+    inputSchema: { site: siteSchema },
+    annotations: {
+      title: "Get workspace status",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
-    true,
-  )
-}
+  },
+  {
+    name: "get_site_settings",
+    title: "Get site settings",
+    description:
+      "Read your site profile and writing rules: domain, target country/language, business description, audiences, competitors, brand voice, article length preset, auto-publish setting, and custom instructions.",
+    inputSchema: { site: siteSchema },
+    annotations: {
+      title: "Get site settings",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "update_site_settings",
+    title: "Update site settings",
+    description:
+      "Update business description, target audiences, competitors, brand voice, article style, word count preset (short/standard/long), global writing instructions, keyword instructions, target country/language, or blog URL.",
+    inputSchema: {
+      site: siteSchema,
+      business_description: z
+        .string()
+        .optional()
+        .describe("Plain description of what the business sells."),
+      audiences: z
+        .array(z.string())
+        .optional()
+        .describe("Target buyer personas or segments."),
+      competitors: z
+        .array(z.string())
+        .optional()
+        .describe("Competitor domains."),
+      brand_voice: z
+        .string()
+        .optional()
+        .describe("Tone and voice notes for articles."),
+      article_style: z.string().optional().describe("Preferred writing style."),
+      word_count_preset: z.enum(["short", "standard", "long"]).optional(),
+      global_instructions: z
+        .string()
+        .optional()
+        .describe("Standing writing rules applied to every article."),
+      keyword_instructions: z
+        .string()
+        .optional()
+        .describe("Standing topic and keyword guidance."),
+      country: z
+        .string()
+        .optional()
+        .describe("2-letter ISO country code, e.g. US, AU, GB."),
+      language: z.string().optional().describe("Language code, e.g. en."),
+      blog_url: z
+        .string()
+        .optional()
+        .describe("Full blog URL, e.g. https://example.com/blog."),
+    },
+    annotations: {
+      title: "Update site settings",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "get_connections",
+    title: "Get connected integrations",
+    description:
+      "Check status of Google Search Console, Google Analytics (GA4), and connected publishing CMS destinations (WordPress, Webflow, Shopify, Ghost, Wix, or Webhook), plus one-click connect URLs for anything not connected yet.",
+    inputSchema: { site: siteSchema },
+    annotations: {
+      title: "Get connected integrations",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
 
-function apiErrorResult(err: unknown): CallToolResult {
-  if (err instanceof ApiError) {
-    return jsonResult(
+  // --- Keywords & Content Plan ---
+  {
+    name: "research_keywords",
+    title: "Research keywords",
+    description:
+      "Look up real monthly search volume, keyword difficulty (0-100), CPC, and search intent for up to 25 keywords in the site market, and flag which terms are already in your content plan.",
+    inputSchema: {
+      site: siteSchema,
+      keywords: z
+        .array(z.string())
+        .min(1)
+        .max(25)
+        .describe("1 to 25 keywords to check (max 10 words each)."),
+      country: z
+        .string()
+        .optional()
+        .describe("Optional 2-letter country override (e.g. US, GB, AU)."),
+      language: z
+        .string()
+        .optional()
+        .describe("Optional language code override (e.g. en)."),
+    },
+    annotations: {
+      title: "Research keywords",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "get_content_plan",
+    title: "Get content plan",
+    description:
+      "List upcoming scheduled articles in your content calendar with target keyword, monthly search volume, difficulty, search intent, article subtype, rationale, and scheduled date.",
+    inputSchema: {
+      site: siteSchema,
+      state: z
+        .enum(["all", "queued", "pending_review", "creating", "published"])
+        .optional()
+        .describe("Filter by plan state. Defaults to upcoming items."),
+      limit: z
+        .number()
+        .min(1)
+        .max(60)
+        .optional()
+        .describe("Max rows to return (default 30)."),
+    },
+    annotations: {
+      title: "Get content plan",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "add_to_plan",
+    title: "Add keyword to content plan",
+    description:
+      "Schedule a keyword on your content calendar with an optional custom title, angle guide, writing instructions, and scheduled date. Automatically enriches search metrics in the background.",
+    inputSchema: {
+      site: siteSchema,
+      keyword: z.string().describe("Target keyword to schedule (2-120 chars)."),
+      title: z.string().optional().describe("Optional working article title."),
+      guide: z
+        .string()
+        .optional()
+        .describe("Optional editorial angle or focus."),
+      custom_instructions: z
+        .string()
+        .optional()
+        .describe("Optional writer instructions for this article."),
+      scheduled_date: z
+        .string()
+        .optional()
+        .describe("Optional YYYY-MM-DD date. Defaults to next open slot."),
+    },
+    annotations: {
+      title: "Add keyword to content plan",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "update_plan_item",
+    title: "Update planned article",
+    description:
+      "Edit the title, editorial guide, custom instructions, or scheduled date of an upcoming content plan item.",
+    inputSchema: {
+      site: siteSchema,
+      plan_item_id: z
+        .string()
+        .describe("UUID of the plan item from get_content_plan."),
+      title: z.string().optional().describe("Updated article title."),
+      guide: z.string().optional().describe("Updated editorial angle."),
+      custom_instructions: z
+        .string()
+        .optional()
+        .describe("Updated writer instructions."),
+      scheduled_date: z
+        .string()
+        .optional()
+        .describe("Updated YYYY-MM-DD date."),
+    },
+    annotations: {
+      title: "Update planned article",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "get_site_pages",
+    title: "Get crawled site pages",
+    description:
+      "List known URLs and titles on your website so you can pick verified internal links and avoid topic duplication.",
+    inputSchema: {
+      site: siteSchema,
+      search: z
+        .string()
+        .optional()
+        .describe(
+          "Optional substring filter matched against URL or page title.",
+        ),
+      limit: z
+        .number()
+        .min(1)
+        .max(150)
+        .optional()
+        .describe("Max pages to return (default 50)."),
+    },
+    annotations: {
+      title: "Get crawled site pages",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  // --- Articles, Briefs & Publishing ---
+  {
+    name: "get_article_brief",
+    title: "Get SEO article brief",
+    description:
+      "Assemble a complete SEO writing brief in one call: brand voice, target audience, standing writing instructions, keyword metrics (when cached/planned), verified internal links from your site, and overlapping existing articles to avoid cannibalization.",
+    inputSchema: {
+      site: siteSchema,
+      keyword: z
+        .string()
+        .optional()
+        .describe("Target keyword or topic to build a brief for."),
+      plan_item_id: z
+        .string()
+        .optional()
+        .describe("Optional plan_item_id from get_content_plan."),
+    },
+    annotations: {
+      title: "Get SEO article brief",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "list_articles",
+    title: "List articles",
+    description:
+      "List drafted, in-progress, and published articles in your workspace, newest first, with status, word count, and live published URLs.",
+    inputSchema: {
+      site: siteSchema,
+      status: z
+        .enum([
+          "all",
+          "draft",
+          "ready",
+          "needs_review",
+          "in_progress",
+          "published",
+          "failed",
+        ])
+        .optional()
+        .describe("Optional status filter (default all)."),
+      limit: z
+        .number()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe("Max rows to return (default 20)."),
+    },
+    annotations: {
+      title: "List articles",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "get_article",
+    title: "Get article content",
+    description:
+      "Fetch one article with its full Markdown body, meta description, tags, published URL, and recent publish attempts. If article_id is omitted, returns the most recent article.",
+    inputSchema: {
+      site: siteSchema,
+      article_id: z
+        .string()
+        .optional()
+        .describe(
+          "Article UUID from list_articles, save_article, or get_seo_opportunities.",
+        ),
+    },
+    annotations: {
+      title: "Get article content",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "save_article",
+    title: "Save article draft",
+    description:
+      "Save an article drafted in chat into your SEO Agent workspace as a draft (sanitized HTML and word count generated automatically). Does not publish live until you call publish_article.",
+    inputSchema: {
+      site: siteSchema,
+      title: z.string().describe("Article title (3-200 chars)."),
+      content_markdown: z
+        .string()
+        .describe("Full article body in clean Markdown."),
+      meta_description: z
+        .string()
+        .optional()
+        .describe("Optional meta description (under 160 chars)."),
+      excerpt: z
+        .string()
+        .optional()
+        .describe("Optional short summary excerpt."),
+      slug: z
+        .string()
+        .optional()
+        .describe("Optional URL slug (auto-generated from title if omitted)."),
+      tags: z
+        .array(z.string())
+        .optional()
+        .describe("Optional tags (up to 10)."),
+      plan_item_id: z
+        .string()
+        .optional()
+        .describe(
+          "Optional UUID from get_content_plan to link this draft to a scheduled topic.",
+        ),
+    },
+    annotations: {
+      title: "Save article draft",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "generate_article",
+    title: "Generate researched SEO article",
+    description:
+      "Queue the full researched, source-checked SEO article pipeline in the background (typically 2-4 minutes). Requires an explicit keyword, plan_item_id, or next_planned: true so nothing runs accidentally. Finished articles wait in your workspace for review unless automatic publishing is turned on in Settings. Check progress with get_job_status.",
+    inputSchema: {
+      site: siteSchema,
+      keyword: z
+        .string()
+        .optional()
+        .describe("Explicit target keyword to write about."),
+      plan_item_id: z
+        .string()
+        .optional()
+        .describe("UUID of a scheduled item from get_content_plan."),
+      next_planned: z
+        .boolean()
+        .optional()
+        .describe(
+          "Set true to generate the next queued item in the content plan.",
+        ),
+      guide: z
+        .string()
+        .optional()
+        .describe("Optional angle or focus (max 200 chars)."),
+      custom_instructions: z
+        .string()
+        .optional()
+        .describe("Optional extra writer instructions (max 500 chars)."),
+    },
+    annotations: {
+      title: "Generate researched SEO article",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "edit_article",
+    title: "Edit workspace article",
+    description:
+      "Update the title, meta description, excerpt, Markdown body, slug (drafts only), or tags of an existing article in your workspace. To push edits to a live website, follow up with publish_article.",
+    inputSchema: {
+      site: siteSchema,
+      article_id: z.string().describe("UUID of the article to edit."),
+      title: z.string().optional().describe("Updated title."),
+      meta_description: z
+        .string()
+        .optional()
+        .describe("Updated meta description."),
+      excerpt: z.string().optional().describe("Updated excerpt."),
+      content_markdown: z
+        .string()
+        .optional()
+        .describe("Updated full Markdown body."),
+      slug: z
+        .string()
+        .optional()
+        .describe("Updated URL slug (unpublished drafts only)."),
+      tags: z.array(z.string()).optional().describe("Updated tags."),
+    },
+    annotations: {
+      title: "Edit workspace article",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "publish_article",
+    title: "Publish article to CMS",
+    description:
+      "Preview or publish a workspace draft (or republish an updated article) to your connected CMS (WordPress, Webflow, Shopify, Ghost, Wix, Framer, or webhook). Passing confirm: false returns the target article, site, connected destination(s), and a 10-minute confirmation_token without modifying the live site. Passing confirm: true with that confirmation_token executes the live publish.",
+    inputSchema: {
+      site: siteSchema,
+      article_id: z
+        .string()
+        .describe("UUID of the article to publish or republish."),
+      confirm: z
+        .boolean()
+        .describe(
+          "Set false to preview the target article and CMS destination(s) and receive a short-lived confirmation_token without publishing. Set true together with confirmation_token to execute the live publish.",
+        ),
+      confirmation_token: z
+        .string()
+        .optional()
+        .describe(
+          "Short-lived confirmation token returned by a confirm: false preview call for the same article and workspace. Required when confirm is true.",
+        ),
+    },
+    annotations: {
+      title: "Publish article to CMS",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+
+  // --- Site Audits ---
+  {
+    name: "start_site_audit",
+    title: "Start full site SEO audit",
+    description:
+      "Start a comprehensive technical, content, and ranking audit for your website (takes 1-2 minutes). Reuses a fresh audit under 24 hours old unless force is set to true. Poll completion with get_job_status.",
+    inputSchema: {
+      site: siteSchema,
+      force: z
+        .boolean()
+        .optional()
+        .describe(
+          "Set true to run a fresh crawl even if an audit ran in the last 24 hours.",
+        ),
+    },
+    annotations: {
+      title: "Start full site SEO audit",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "get_site_audit",
+    title: "Get site SEO audit",
+    description:
+      "Read your latest full SEO audit report: overall score, headline diagnosis, prioritized quick wins, title tag rewrites, technical checks, AI search readiness, competitor overlap, and shareable report link.",
+    inputSchema: { site: siteSchema },
+    annotations: {
+      title: "Get site SEO audit",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  // --- Search Console, Analytics & Opportunities ---
+  {
+    name: "get_search_performance",
+    title: "Get search performance",
+    description:
+      "Get Google Search Console clicks, impressions, CTR, average position, period-over-period change, daily trend, and Google Analytics organic sessions (when connected) for the last 7 or 28 days.",
+    inputSchema: {
+      site: siteSchema,
+      range: z
+        .string()
+        .optional()
+        .describe('Time window: "7d" or "28d" (default "28d").'),
+    },
+    annotations: {
+      title: "Get search performance",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "get_search_breakdown",
+    title: "Get top queries or pages",
+    description:
+      "Break down Google Search Console clicks, impressions, CTR, and average position by search query or landing page URL, with optional substring filtering.",
+    inputSchema: {
+      site: siteSchema,
+      dimension: z
+        .enum(["query", "page"])
+        .optional()
+        .describe('Group by "query" or "page" (default "query").'),
+      query: z
+        .string()
+        .optional()
+        .describe("Optional filter for queries containing this text."),
+      page: z
+        .string()
+        .optional()
+        .describe("Optional filter for page URLs containing this text."),
+      limit: z
+        .number()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("Max rows to return (default 25)."),
+    },
+    annotations: {
+      title: "Get top queries or pages",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "get_seo_opportunities",
+    title: "Get SEO quick wins and drops",
+    description:
+      "Return prioritized Google Search Console opportunities: striking_distance (page-2 rankings ready to climb), ctr_gap (high impressions, weak CTR), and decay (pages losing clicks), automatically linked to workspace article_id when editable.",
+    inputSchema: {
+      site: siteSchema,
+      kind: z
+        .enum(["all", "striking_distance", "ctr_gap", "decay"])
+        .optional()
+        .describe('Filter by opportunity category (default "all").'),
+      limit: z
+        .number()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe("Max opportunities to return (default 20)."),
+    },
+    annotations: {
+      title: "Get SEO quick wins and drops",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+
+  // --- AI Visibility & Jobs ---
+  {
+    name: "get_ai_visibility",
+    title: "Get AI search visibility",
+    description:
+      "Read your latest AI answer engine visibility scan: how often your site is cited for buyer-intent prompts, which competitors appear instead, and per-prompt results.",
+    inputSchema: { site: siteSchema },
+    annotations: {
+      title: "Get AI search visibility",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "get_job_status",
+    title: "Check background job status",
+    description:
+      "Check the status of a running site audit, article generation, or keyword plan build job by job_id. Optionally waits up to 5 seconds if the job is nearly finished.",
+    inputSchema: {
+      job_id: z
+        .string()
+        .describe(
+          "UUID returned by start_site_audit, generate_article, or get_workspace_status.",
+        ),
+      wait: z
+        .boolean()
+        .optional()
+        .describe(
+          "Wait up to ~5s before returning if still running (default true).",
+        ),
+    },
+    annotations: {
+      title: "Check background job status",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+];
+
+function localErrorResult(err: unknown): CallToolResult {
+  if (err instanceof LocalToolError) {
+    return jsonToolResult(
       {
         error: {
           code: err.code,
           message: err.message,
-          status: err.status,
-          ...(Object.keys(err.extras).length > 0 ? { details: err.extras } : {}),
         },
-        request_id: err.requestId,
       },
       true,
-    )
+    );
   }
-  return jsonResult(
+  return jsonToolResult(
     {
       error: {
-        code: 'unexpected_error',
+        code: "local_tool_error",
         message: err instanceof Error ? err.message : String(err),
       },
     },
     true,
-  )
+  );
 }
 
-/**
- * Best-effort notifications/progress sender. Returns a callback that never throws;
- * undefined when the client did not request progress (no progressToken).
- */
-function progressNotifier(
-  extra: ToolExtra,
-  label: string,
-): ((message: string) => Promise<void>) | undefined {
-  const progressToken = extra._meta?.progressToken
-  if (progressToken === undefined) return undefined
-  let tick = 0
-  return async (message: string) => {
-    try {
-      await extra.sendNotification({
-        method: 'notifications/progress',
-        params: { progressToken, progress: ++tick, message: `${label}: ${message}` },
-      })
-    } catch {
-      // A failed notification must never kill the poll.
-    }
-  }
-}
+export function registerTools(server: McpServer, version: string): void {
+  // === 3 Free Zero-Key Local SEO/AEO Tools ===
 
-function timedOutPayload(
-  jobId: string,
-  pollUrl: string | undefined,
-  lastJob: Job | null,
-  what: string,
-) {
-  return {
-    timed_out: true,
-    job_id: jobId,
-    ...(pollUrl ? { poll_url: pollUrl } : {}),
-    last_known_state: lastJob,
-    note: `The ${what} is still running server-side. Check on it later with GET ${pollUrl ?? `/jobs/${jobId}`} (Authorization: Bearer <key>), or re-run this tool's read counterpart once it finishes.`,
-  }
-}
-
-export function registerTools(server: McpServer): void {
-  // 1. list_projects
   server.registerTool(
-    'list_projects',
+    "quick_seo_audit",
     {
-      title: 'List projects',
+      title: "Quick SEO audit (free, no key)",
       description:
-        'List the projects (sites) on your The SEO Agent account. Returns id, name, domain, status, default_language, created_at, updated_at for each project. Call this first to get a project_id for the other tools.',
-      inputSchema: {},
-    },
-    async () => {
-      const client = getClient()
-      if (!client) return missingKeyResult()
-      try {
-        const { data, requestId } = await client.get<{ projects: unknown[] }>('/projects')
-        return jsonResult({ projects: data.projects, request_id: requestId })
-      } catch (err) {
-        return apiErrorResult(err)
-      }
-    },
-  )
-
-  // 2. list_articles
-  server.registerTool(
-    'list_articles',
-    {
-      title: 'List articles',
-      description:
-        'List generated articles, newest first. Filter by project and status. Returns articles plus next_cursor for pagination (pass it back as cursor on a follow-up call; null means end of list).',
+        "Run a live local technical & on-page SEO audit of any public URL with zero API key required. Fetches the page, robots.txt, and sitemap.xml; checks HTTP status, redirect chain, TTFB latency, title, meta description, canonical, robots/noindex directives, H1/H2 headings, visible word count, Open Graph tags, JSON-LD schema types, internal/external links, and newest sitemap lastmod; returns a transparent issue list and score_100.",
       inputSchema: {
-        project_id: z
+        url: z
           .string()
-          .uuid()
-          .optional()
-          .describe('Filter to one project (UUID from list_projects).'),
-        status: z.string().optional().describe('Filter by article status (e.g. draft, published).'),
-        limit: z
-          .number()
-          .int()
           .min(1)
-          .max(100)
-          .optional()
-          .describe('Page size, 1-100. Default 20.'),
-        cursor: z
-          .string()
-          .optional()
-          .describe('Pagination cursor: the next_cursor value from the previous page.'),
+          .describe(
+            'Public HTTP/HTTPS URL or domain to audit (e.g. "https://example.com").',
+          ),
+      },
+      annotations: {
+        title: "Quick SEO audit (free, no key)",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
       },
     },
     async (args) => {
-      const client = getClient()
-      if (!client) return missingKeyResult()
       try {
-        const { data, requestId } = await client.get<{
-          articles: unknown[]
-          next_cursor: string | null
-        }>('/articles', {
-          project_id: args.project_id,
-          status: args.status,
-          limit: args.limit,
-          cursor: args.cursor,
-        })
-        return jsonResult({
-          articles: data.articles,
-          next_cursor: data.next_cursor,
-          request_id: requestId,
-        })
+        const result = await quickSeoAudit(args.url);
+        return jsonToolResult(result);
       } catch (err) {
-        return apiErrorResult(err)
+        return localErrorResult(err);
       }
     },
-  )
+  );
 
-  // 3. get_article
   server.registerTool(
-    'get_article',
+    "check_ai_crawlers",
     {
-      title: 'Get an article',
+      title: "Check AI crawlers & AEO readiness (free, no key)",
       description:
-        'Fetch one article by id, including the full content: content_markdown, content_html, meta_description, image_url and tags, on top of the summary fields list_articles returns.',
+        "Check whether any public site allows or blocks 9 major AI crawlers (OAI-SearchBot, ChatGPT-User, GPTBot, Claude-SearchBot, Claude-User, ClaudeBot, PerplexityBot, Google-Extended, Applebot-Extended) by parsing /robots.txt per RFC 9309, plus checks /llms.txt, /sitemap.xml, and AEO-relevant JSON-LD schemas (Organization, WebSite, SoftwareApplication, FAQPage, Article, Product, HowTo, BreadcrumbList). Works locally with zero API key.",
       inputSchema: {
-        article_id: z
+        url: z
           .string()
-          .uuid()
-          .describe('Article UUID from list_articles or generate_article.'),
+          .min(1)
+          .describe(
+            'Public HTTP/HTTPS URL or domain to inspect (e.g. "https://example.com").',
+          ),
+      },
+      annotations: {
+        title: "Check AI crawlers & AEO readiness (free, no key)",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
       },
     },
     async (args) => {
-      const client = getClient()
-      if (!client) return missingKeyResult()
       try {
-        const { data, requestId } = await client.get<{ article: unknown }>(
-          `/articles/${args.article_id}`,
-        )
-        return jsonResult({ article: data.article, request_id: requestId })
+        const result = await checkAiCrawlers(args.url);
+        return jsonToolResult(result);
       } catch (err) {
-        return apiErrorResult(err)
+        return localErrorResult(err);
       }
     },
-  )
+  );
 
-  // 4. generate_article
   server.registerTool(
-    'generate_article',
+    "compare_seo_pages",
     {
-      title: 'Generate an article',
+      title: "Compare SEO pages against competitors (free, no key)",
       description:
-        'Queue a fact-checked SEO article for a keyword and wait for it to finish (typically several minutes; this call polls up to 20 minutes). Cap: 1 article per project per day. On success the result includes article_id; use get_article to read the content and publish_article to push it to the connected CMS.',
+        "Audit your public page and 1 to 3 competitor URLs in parallel locally (zero API key required) and return a structured side-by-side gap report covering score delta, word count delta, missing JSON-LD schema types, heading depth, meta/canonical hygiene, and TTFB latency.",
       inputSchema: {
-        project_id: z.string().uuid().describe('Project UUID from list_projects.'),
-        keyword: z
+        url: z
           .string()
-          .min(2)
-          .max(120)
-          .describe('Target keyword or topic for the article (2-120 chars).'),
-        guide: z
-          .string()
-          .max(200)
-          .optional()
-          .describe('Optional short angle/guide for the article (max 200 chars).'),
-        custom_instructions: z
-          .string()
-          .max(500)
-          .optional()
-          .describe('Optional extra instructions for the writer (max 500 chars).'),
+          .min(1)
+          .describe(
+            'Your public page URL (e.g. "https://example.com/pricing").',
+          ),
+        competitors: z
+          .array(z.string().min(1))
+          .min(1)
+          .max(3)
+          .describe("1 to 3 public competitor page URLs to benchmark against."),
       },
-    },
-    async (args, extra) => {
-      const client = getClient()
-      if (!client) return missingKeyResult()
-      const notify = progressNotifier(extra, 'generate_article')
-      try {
-        const { data } = await client.post<{ job_id: string; status: string; poll_url: string }>(
-          '/agents/generate',
-          {
-            project_id: args.project_id,
-            keyword: args.keyword,
-            ...(args.guide ? { guide: args.guide } : {}),
-            ...(args.custom_instructions ? { custom_instructions: args.custom_instructions } : {}),
-          },
-        )
-        await notify?.('queued, polling for completion')
-
-        const result = await pollJob(client, data.job_id, {
-          timeoutMs: GENERATE_TIMEOUT_MS,
-          onProgress: notify,
-        })
-
-        if (result.timedOut || !result.job || !isTerminal(result.job.status)) {
-          return jsonResult(
-            timedOutPayload(data.job_id, data.poll_url, result.job, 'article generation'),
-          )
-        }
-        if (result.job.status !== 'succeeded') {
-          return jsonResult({ job: result.job }, true)
-        }
-        return jsonResult({
-          job: result.job,
-          next_steps:
-            'Article generated. Use get_article with the article_id above to read the full content, and publish_article to push it to the connected CMS.',
-        })
-      } catch (err) {
-        return apiErrorResult(err)
-      }
-    },
-  )
-
-  // 5. keyword_research
-  server.registerTool(
-    'keyword_research',
-    {
-      title: 'Run keyword research',
-      description:
-        'Run the full keyword research pipeline for a project (live keyword data, clustering, article planning) and wait for it to finish (this call polls up to 12 minutes). Cap: 10 runs per day. The project must have a domain set.',
-      inputSchema: {
-        project_id: z.string().uuid().describe('Project UUID from list_projects.'),
-      },
-    },
-    async (args, extra) => {
-      const client = getClient()
-      if (!client) return missingKeyResult()
-      const notify = progressNotifier(extra, 'keyword_research')
-      try {
-        const { data } = await client.post<{
-          job_id?: string
-          status: string
-          keywords_requested?: number
-          poll_url?: string
-          message?: string
-        }>('/agents/keyword-research', { project_id: args.project_id })
-        // 202 `finding_more`: the project's keywords are kept topped up automatically and
-        // more are already being found. No job was started, so there is nothing to poll.
-        if (!data.job_id || !data.poll_url) {
-          return jsonResult({
-            status: data.status,
-            message:
-              data.message ??
-              'More keywords are being found for this project now. They appear in its plan shortly.',
-          })
-        }
-        await notify?.('queued, polling for completion')
-
-        const result = await pollJob(client, data.job_id, {
-          timeoutMs: KEYWORD_RESEARCH_TIMEOUT_MS,
-          onProgress: notify,
-        })
-
-        if (result.timedOut || !result.job || !isTerminal(result.job.status)) {
-          return jsonResult(
-            timedOutPayload(data.job_id, data.poll_url, result.job, 'keyword research run'),
-          )
-        }
-        if (result.job.status !== 'succeeded') {
-          return jsonResult({ job: result.job }, true)
-        }
-        return jsonResult({ job: result.job, keywords_requested: data.keywords_requested })
-      } catch (err) {
-        return apiErrorResult(err)
-      }
-    },
-  )
-
-  // 6. run_audit
-  server.registerTool(
-    'run_audit',
-    {
-      title: 'Run an SEO audit',
-      description:
-        'Run a deep SEO audit on any domain (crawl, on-page parsing, ranking data, AI-content scoring, strategic findings) and wait for it to finish (this call polls up to 12 minutes). Cap: 5 audits per day. The result includes a shareable report_url.',
-      inputSchema: {
-        domain: z
-          .string()
-          .min(4)
-          .max(253)
-          .describe('Bare domain to audit, e.g. example.com (no protocol).'),
-      },
-    },
-    async (args, extra) => {
-      const client = getClient()
-      if (!client) return missingKeyResult()
-      const notify = progressNotifier(extra, 'run_audit')
-
-      let jobId: string
-      let pollUrl: string | undefined
-      let reportUrl: string | undefined
-      try {
-        const { data } = await client.post<{
-          job_id: string
-          status: string
-          domain: string
-          report_url: string
-          poll_url: string
-        }>('/agents/audit', { domain: args.domain })
-        jobId = data.job_id
-        pollUrl = data.poll_url
-        reportUrl = data.report_url
-      } catch (err) {
-        // An audit for this domain is already running: poll the existing job instead of failing.
-        if (
-          err instanceof ApiError &&
-          err.code === 'audit_already_running' &&
-          typeof err.extras['job_id'] === 'string'
-        ) {
-          jobId = err.extras['job_id'] as string
-          pollUrl =
-            typeof err.extras['poll_url'] === 'string'
-              ? (err.extras['poll_url'] as string)
-              : undefined
-          await notify?.('audit already running for this domain, attaching to the existing job')
-        } else {
-          return apiErrorResult(err)
-        }
-      }
-
-      try {
-        const result = await pollJob(client, jobId, {
-          timeoutMs: AUDIT_TIMEOUT_MS,
-          onProgress: notify,
-        })
-
-        if (result.timedOut || !result.job || !isTerminal(result.job.status)) {
-          return jsonResult(timedOutPayload(jobId, pollUrl, result.job, 'audit'))
-        }
-        if (result.job.status !== 'succeeded') {
-          return jsonResult({ job: result.job }, true)
-        }
-        const finalReportUrl =
-          (typeof result.job.report_url === 'string' && result.job.report_url) || reportUrl || null
-        return jsonResult({
-          report_url: finalReportUrl,
-          note: finalReportUrl ? `Full audit report: ${finalReportUrl}` : undefined,
-          job: result.job,
-        })
-      } catch (err) {
-        return apiErrorResult(err)
-      }
-    },
-  )
-
-  // 7. publish_article
-  server.registerTool(
-    'publish_article',
-    {
-      title: 'Publish an article',
-      description:
-        "Publish a generated article to the project's connected CMS (WordPress, Webflow, Shopify, Wix, Ghost, or webhook). Synchronous: returns the dispatch result directly.",
-      inputSchema: {
-        article_id: z
-          .string()
-          .uuid()
-          .describe('Article UUID from list_articles or generate_article.'),
+      annotations: {
+        title: "Compare SEO pages against competitors (free, no key)",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
       },
     },
     async (args) => {
-      const client = getClient()
-      if (!client) return missingKeyResult()
       try {
-        const { data, requestId } = await client.post<{ dispatch: unknown }>('/agents/publish', {
-          article_id: args.article_id,
-        })
-        return jsonResult({ dispatch: data.dispatch, request_id: requestId })
+        const result = await compareSeoPages(args.url, args.competitors);
+        return jsonToolResult(result);
       } catch (err) {
-        return apiErrorResult(err)
+        return localErrorResult(err);
       }
     },
-  )
+  );
+
+  // === 23 Hosted Workspace Tools ===
+
+  for (const spec of HOSTED_TOOL_SPECS) {
+    server.registerTool(
+      spec.name,
+      {
+        title: spec.title,
+        description: spec.description,
+        inputSchema: spec.inputSchema,
+        annotations: spec.annotations,
+      },
+      async (args) => {
+        const cleanArgs = (
+          args && typeof args === "object" ? args : {}
+        ) as Record<string, unknown>;
+        return callHostedMcpTool(spec.name, cleanArgs, version);
+      },
+    );
+  }
 }

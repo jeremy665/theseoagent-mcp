@@ -1,26 +1,27 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.jeremy665/theseoagent-mcp",
-  "description": "SEO automation MCP: 23 tools for audits, Search Console quick wins, keyword data, and CMS publish.",
+  "title": "The SEO Agent",
+  "description": "SEO & AEO MCP: 3 free zero-key audit tools + CLI, plus 23 workspace tools for GSC, keywords & CMS.",
   "websiteUrl": "https://www.theseoagent.ai/connect/mcp",
   "repository": {
     "url": "https://github.com/jeremy665/theseoagent-mcp",
     "source": "github",
     "id": "1473776009"
   },
-  "version": "1.2.0",
+  "version": "2.0.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "theseoagent-mcp",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
-          "description": "Your The SEO Agent API key (sk_live_...) from theseoagent.ai/settings/api-keys",
-          "isRequired": true,
+          "description": "Optional API key (sk_live_...) from theseoagent.ai/settings/api-keys to unlock the 23 hosted workspace tools (3 local SEO/AEO tools work with no key).",
+          "isRequired": false,
           "format": "string",
           "isSecret": true,
           "name": "THESEOAGENT_API_KEY"
@@ -28,7 +29,6 @@
       ]
     }
   ],
-  "title": "The SEO Agent",
   "remotes": [
     {
       "type": "streamable-http",
@@ -39,16 +39,12 @@
     {
       "src": "https://pub-7b7e113230d048bdbf14e823d5e6437b.r2.dev/connector-store-assets/b3357fe0-1d05-42f8-8203-0c00bf1d7129.png",
       "mimeType": "image/png",
-      "sizes": [
-        "512x512"
-      ]
+      "sizes": ["512x512"]
     },
     {
       "src": "https://www.theseoagent.ai/icon-tile.svg",
       "mimeType": "image/svg+xml",
-      "sizes": [
-        "any"
-      ]
+      "sizes": ["any"]
     }
   ]
 }

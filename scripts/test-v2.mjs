@@ -1,0 +1,554 @@
+#!/usr/bin/env node
+/**
+ * Comprehensive v2.0.0 test suite for theseoagent-mcp:
+ * 1. SSRF / private-IP blocking (loopback, RFC1918, metadata, IPv6, hex/decimal IPv4, schemes)
+ * 2. RFC 9309 robots.txt parser & AI crawler evaluator unit tests
+ * 3. Hosted MCP JSON-RPC bridge (JSON + SSE + 401 handling via local mock server)
+ * 4. Live local tools: quick_seo_audit, check_ai_crawlers, compare_seo_pages
+ * 5. 1-command CLI mode: audit, ai-check, compare, --json, --version, --help, SSRF error exit
+ * 6. Full MCP stdio protocol E2E: initialize, tools/list (26 tools + annotations),
+ *    tools/call free tools (no key), SSRF block via MCP, hosted tool no-key guidance
+ * 7. Zero em-dash check across user-facing copy & source files
+ */
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import http from "node:http";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { callHostedMcpTool, parseSseJsonRpc } from "../dist/hosted-bridge.js";
+import {
+  AI_CRAWLERS,
+  checkAiCrawlers,
+  compareSeoPages,
+  evaluateRobotsForCrawler,
+  parseRobotsTxt,
+  quickSeoAudit,
+} from "../dist/local-seo.js";
+import {
+  isPrivateIp,
+  safeFetch,
+  validatePublicUrl,
+} from "../dist/safe-fetch.js";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const rootDir = join(__dirname, "..");
+const binPath = join(rootDir, "dist", "index.js");
+
+let passed = 0;
+async function test(name, fn) {
+  const start = Date.now();
+  try {
+    await fn();
+    passed += 1;
+    console.log(`PASS [${Date.now() - start}ms] ${name}`);
+  } catch (err) {
+    console.error(`FAIL ${name}`);
+    console.error(err);
+    process.exit(1);
+  }
+}
+
+function runCliProc(args, envOverrides = {}) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, ...envOverrides };
+    delete env.THESEOAGENT_API_KEY;
+    const child = spawn(process.execPath, [binPath, ...args], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c) => (stdout += c.toString()));
+    child.stderr.on("data", (c) => (stderr += c.toString()));
+    child.on("error", reject);
+    child.on("exit", (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+// 1. SSRF Private IP & Scheme Guard
+await test("SSRF guard blocks all private/loopback/metadata IPs, localhost, and unsafe schemes", async () => {
+  const blockedUrls = [
+    "http://127.0.0.1",
+    "http://127.0.0.1:8080/secret",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.1",
+    "http://172.16.0.1",
+    "http://172.31.255.255",
+    "http://192.168.1.1",
+    "http://localhost",
+    "http://localhost:3000",
+    "http://sub.localhost",
+    "http://metadata.google.internal",
+    "http://[::1]",
+    "http://[fc00::1]",
+    "http://[fe80::1]",
+    "http://[::ffff:127.0.0.1]",
+    "http://0x7f000001",
+    "http://2130706433",
+    "http://0.0.0.0",
+    "http://100.64.0.1",
+    "file:///etc/passwd",
+    "ftp://example.com",
+  ];
+
+  for (const url of blockedUrls) {
+    const v = await validatePublicUrl(url);
+    assert.equal(v.ok, false, `Expected validatePublicUrl to block ${url}`);
+    const f = await safeFetch(url, { timeoutMs: 3000 });
+    assert.equal(f.ok, false, `Expected safeFetch to block ${url}`);
+    assert.ok(
+      ["private_ip", "blocked_scheme", "invalid_url"].includes(f.reason),
+      `Unexpected failure reason for ${url}: ${f.reason}`,
+    );
+  }
+
+  // Sanity check public IPs are NOT flagged as private
+  assert.equal(isPrivateIp("1.1.1.1"), false);
+  assert.equal(isPrivateIp("8.8.8.8"), false);
+  assert.equal(isPrivateIp("93.184.216.34"), false);
+  assert.equal(isPrivateIp("127.0.0.1"), true);
+  assert.equal(isPrivateIp("169.254.169.254"), true);
+  assert.equal(isPrivateIp("::1"), true);
+  assert.equal(isPrivateIp("fc00::1"), true);
+});
+
+// 2. RFC 9309 robots.txt parser
+await test("RFC 9309 robots.txt evaluation handles exact override, wildcard, longest match, and empty Disallow", async () => {
+  const sample = `
+# Global rules
+User-agent: *
+Disallow: /private
+Allow: /
+
+User-agent: GPTBot
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: OAI-SearchBot
+Disallow: /
+Allow: /public
+
+User-agent: PerplexityBot
+Disallow:
+
+Sitemap: https://example.com/sitemap_index.xml
+`;
+  const parsed = parseRobotsTxt(sample);
+  assert.deepEqual(parsed.sitemaps, ["https://example.com/sitemap_index.xml"]);
+
+  assert.equal(
+    evaluateRobotsForCrawler(parsed, "GPTBot", "/").status,
+    "blocked",
+  );
+  assert.equal(
+    evaluateRobotsForCrawler(parsed, "ClaudeBot", "/").status,
+    "blocked",
+  );
+  assert.equal(
+    evaluateRobotsForCrawler(parsed, "OAI-SearchBot", "/").status,
+    "blocked",
+  );
+  assert.equal(
+    evaluateRobotsForCrawler(parsed, "OAI-SearchBot", "/public/doc").status,
+    "allowed",
+  );
+  assert.equal(
+    evaluateRobotsForCrawler(parsed, "PerplexityBot", "/").status,
+    "allowed",
+  );
+  assert.equal(
+    evaluateRobotsForCrawler(parsed, "Claude-SearchBot", "/").status,
+    "allowed",
+  );
+  assert.equal(
+    evaluateRobotsForCrawler(parsed, "Claude-SearchBot", "/private/x").status,
+    "blocked",
+  );
+});
+
+// 3. Hosted MCP bridge (JSON, SSE, and 401 handling)
+await test("Hosted MCP bridge proxies JSON-RPC, parses SSE responses, and surfaces 401 cleanly", async () => {
+  const sseSample = `event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\\"ok\\":true}"}]}}\n\n`;
+  const parsedSse = parseSseJsonRpc(sseSample, 1);
+  assert.ok(parsedSse?.result);
+
+  const server = http.createServer((req, res) => {
+    const auth = req.headers["authorization"];
+    const proto = req.headers["mcp-protocol-version"];
+    let body = "";
+    req.on("data", (c) => (body += c.toString()));
+    req.on("end", () => {
+      if (auth === "Bearer sk_live_bad") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      assert.equal(proto, "2025-03-26");
+      const rpc = JSON.parse(body);
+      if (rpc.params.name === "get_site_audit") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(
+          `event: message\ndata: ${JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({ status: "ok", sse: true }),
+                },
+              ],
+            },
+          })}\n\n`,
+        );
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  status: "ok",
+                  echoed_tool: rpc.params.name,
+                  args: rpc.params.arguments,
+                }),
+              },
+            ],
+          },
+        }),
+      );
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const prevUrl = process.env.THESEOAGENT_MCP_URL;
+  const prevKey = process.env.THESEOAGENT_API_KEY;
+
+  try {
+    process.env.THESEOAGENT_MCP_URL = `http://127.0.0.1:${port}/mcp`;
+
+    // JSON response
+    process.env.THESEOAGENT_API_KEY = "sk_live_test_mock";
+    const jsonRes = await callHostedMcpTool(
+      "get_workspace_status",
+      { site: "acme.com" },
+      "2.0.0",
+    );
+    assert.ok(!jsonRes.isError);
+    const jsonBody = JSON.parse(jsonRes.content[0].text);
+    assert.equal(jsonBody.echoed_tool, "get_workspace_status");
+    assert.equal(jsonBody.args.site, "acme.com");
+
+    // SSE response
+    const sseRes = await callHostedMcpTool("get_site_audit", {}, "2.0.0");
+    assert.ok(!sseRes.isError);
+    assert.equal(JSON.parse(sseRes.content[0].text).sse, true);
+
+    // 401 unauthorized
+    process.env.THESEOAGENT_API_KEY = "sk_live_bad";
+    const unauthRes = await callHostedMcpTool(
+      "get_workspace_status",
+      {},
+      "2.0.0",
+    );
+    assert.equal(unauthRes.isError, true);
+    assert.ok(unauthRes.content[0].text.includes("unauthorized"));
+  } finally {
+    if (prevUrl === undefined) delete process.env.THESEOAGENT_MCP_URL;
+    else process.env.THESEOAGENT_MCP_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.THESEOAGENT_API_KEY;
+    else process.env.THESEOAGENT_API_KEY = prevKey;
+    server.close();
+  }
+});
+
+// 4. Live public URL local tool tests
+await test("Live quick_seo_audit on https://www.theseoagent.ai and https://example.com", async () => {
+  const [seoAgent, example] = await Promise.all([
+    quickSeoAudit("https://www.theseoagent.ai"),
+    quickSeoAudit("https://example.com"),
+  ]);
+
+  assert.equal(seoAgent.http_status, 200);
+  assert.ok(seoAgent.title.text && seoAgent.title.length > 5);
+  assert.equal(seoAgent.h1.count, 1);
+  assert.ok(seoAgent.h2.count >= 1);
+  assert.ok(seoAgent.word_count > 100);
+  assert.equal(seoAgent.robots_txt.accessible, true);
+  assert.equal(seoAgent.sitemap_xml.accessible, true);
+  assert.ok(seoAgent.score_100 >= 0 && seoAgent.score_100 <= 100);
+  assert.ok(seoAgent.issues.length >= 10);
+  assert.equal(
+    seoAgent.workspace_upgrade.hosted_mcp,
+    "https://www.theseoagent.ai/mcp",
+  );
+  assert.ok(seoAgent.workspace_upgrade.note.includes("THESEOAGENT_API_KEY"));
+
+  assert.equal(example.http_status, 200);
+  assert.equal(example.title.text, "Example Domain");
+  assert.ok(example.word_count > 10);
+  assert.ok(example.score_100 >= 0 && example.score_100 <= 100);
+
+  // Verify redirect chain tracking (bare apex redirects to www)
+  const apex = await quickSeoAudit("https://theseoagent.ai");
+  assert.equal(apex.http_status, 200);
+  assert.ok(apex.redirect_count >= 1);
+  assert.ok(apex.final_url.startsWith("https://www.theseoagent.ai"));
+});
+
+await test("Live check_ai_crawlers on https://www.theseoagent.ai", async () => {
+  const res = await checkAiCrawlers("https://www.theseoagent.ai");
+  assert.equal(res.crawlers.length, 9);
+  assert.equal(res.summary.total_crawlers, 9);
+  const names = res.crawlers.map((c) => c.crawler);
+  for (const spec of AI_CRAWLERS) {
+    assert.ok(names.includes(spec.name), `Missing crawler ${spec.name}`);
+  }
+  assert.equal(res.robots_txt.accessible, true);
+  assert.ok(Array.isArray(res.aeo_schemas.present));
+  assert.ok(Array.isArray(res.aeo_schemas.missing));
+  assert.equal(
+    res.workspace_upgrade.hosted_mcp,
+    "https://www.theseoagent.ai/mcp",
+  );
+});
+
+await test("Live compare_seo_pages on https://www.theseoagent.ai vs https://example.com", async () => {
+  const res = await compareSeoPages("https://www.theseoagent.ai", [
+    "https://example.com",
+  ]);
+  assert.equal(res.competitors.length, 1);
+  assert.equal(res.comparison.competitors_audited, 1);
+  assert.equal(typeof res.comparison.score_delta.delta_vs_avg, "number");
+  assert.equal(typeof res.comparison.word_count_delta.delta_vs_avg, "number");
+  assert.equal(typeof res.comparison.latency_ms.delta_vs_avg, "number");
+  assert.ok(Array.isArray(res.comparison.priority_gaps));
+  assert.equal(
+    res.workspace_upgrade.hosted_mcp,
+    "https://www.theseoagent.ai/mcp",
+  );
+});
+
+// 5. CLI mode tests
+await test("CLI --version and --help work cleanly", async () => {
+  const ver = await runCliProc(["--version"]);
+  assert.equal(ver.code, 0);
+  assert.equal(ver.stdout.trim(), "2.0.0");
+
+  const help = await runCliProc(["--help"]);
+  assert.equal(help.code, 0);
+  assert.ok(help.stdout.includes("audit <url>"));
+  assert.ok(help.stdout.includes("ai-check <url>"));
+  assert.ok(help.stdout.includes("compare <url>"));
+});
+
+await test("CLI audit, ai-check, compare (text + --json) and SSRF rejection", async () => {
+  const [auditTxt, auditJson, aiJson, cmpTxt, cmpJson, ssrfBlock] =
+    await Promise.all([
+      runCliProc(["audit", "https://example.com"]),
+      runCliProc(["audit", "https://www.theseoagent.ai", "--json"]),
+      runCliProc(["ai-check", "https://www.theseoagent.ai", "--json"]),
+      runCliProc([
+        "compare",
+        "https://www.theseoagent.ai",
+        "https://example.com",
+      ]),
+      runCliProc([
+        "compare",
+        "https://www.theseoagent.ai",
+        "https://example.com",
+        "--json",
+      ]),
+      runCliProc(["audit", "http://127.0.0.1"]),
+    ]);
+
+  assert.equal(auditTxt.code, 0);
+  assert.ok(auditTxt.stdout.includes("SEO AUDIT REPORT"));
+  assert.ok(auditTxt.stdout.includes("Example Domain"));
+
+  assert.equal(auditJson.code, 0);
+  const parsedAudit = JSON.parse(auditJson.stdout);
+  assert.equal(parsedAudit.http_status, 200);
+  assert.equal(typeof parsedAudit.score_100, "number");
+
+  assert.equal(aiJson.code, 0);
+  const parsedAi = JSON.parse(aiJson.stdout);
+  assert.equal(parsedAi.crawlers.length, 9);
+
+  assert.equal(cmpTxt.code, 0);
+  assert.ok(cmpTxt.stdout.includes("SEO PAGE COMPARISON"));
+
+  assert.equal(cmpJson.code, 0);
+  const parsedCmp = JSON.parse(cmpJson.stdout);
+  assert.equal(parsedCmp.comparison.competitors_audited, 1);
+
+  assert.equal(ssrfBlock.code, 1);
+  assert.ok(ssrfBlock.stderr.includes("private_ip"));
+});
+
+// 6. Full MCP stdio E2E test (no API key)
+await test("MCP stdio E2E: initialize, 26 tools w/ annotations, free tools work no-key, SSRF blocked, hosted tool guidance", async () => {
+  const env = { ...process.env };
+  delete env.THESEOAGENT_API_KEY;
+  const child = spawn(process.execPath, [binPath], {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  let stdoutBuf = "";
+  const nonJson = [];
+  const pending = new Map();
+
+  child.stdout.on("data", (chunk) => {
+    stdoutBuf += chunk.toString();
+    let idx;
+    while ((idx = stdoutBuf.indexOf("\n")) !== -1) {
+      const line = stdoutBuf.slice(0, idx).trim();
+      stdoutBuf = stdoutBuf.slice(idx + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line);
+        if (msg.id !== undefined && pending.has(msg.id)) {
+          const { resolve, reject } = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+          else resolve(msg.result);
+        }
+      } catch {
+        nonJson.push(line);
+      }
+    }
+  });
+
+  const send = (msg) => child.stdin.write(JSON.stringify(msg) + "\n");
+  const req = (id, method, params) =>
+    new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      send({ jsonrpc: "2.0", id, method, params });
+      setTimeout(() => {
+        if (pending.has(id)) {
+          pending.delete(id);
+          reject(new Error(`Timeout waiting for ${method}`));
+        }
+      }, 20_000);
+    });
+
+  try {
+    const init = await req(1, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "v2-e2e", version: "1.0.0" },
+    });
+    assert.equal(init.serverInfo.name, "theseoagent");
+    assert.equal(init.serverInfo.version, "2.0.0");
+    send({ jsonrpc: "2.0", method: "notifications/initialized" });
+
+    const list = await req(2, "tools/list", {});
+    assert.equal(
+      list.tools.length,
+      26,
+      `Expected 26 tools, got ${list.tools.length}`,
+    );
+    for (const tool of list.tools) {
+      assert.ok(tool.annotations, `Missing annotations on ${tool.name}`);
+      assert.equal(
+        typeof tool.annotations.readOnlyHint,
+        "boolean",
+        `readOnlyHint on ${tool.name}`,
+      );
+      assert.equal(
+        typeof tool.annotations.destructiveHint,
+        "boolean",
+        `destructiveHint on ${tool.name}`,
+      );
+      assert.equal(
+        typeof tool.annotations.idempotentHint,
+        "boolean",
+        `idempotentHint on ${tool.name}`,
+      );
+      assert.equal(
+        typeof tool.annotations.openWorldHint,
+        "boolean",
+        `openWorldHint on ${tool.name}`,
+      );
+    }
+
+    // Call free quick_seo_audit without API key
+    const auditCall = await req(3, "tools/call", {
+      name: "quick_seo_audit",
+      arguments: { url: "https://example.com" },
+    });
+    assert.ok(
+      !auditCall.isError,
+      "quick_seo_audit should succeed without API key",
+    );
+    const auditPayload = JSON.parse(auditCall.content[0].text);
+    assert.equal(auditPayload.title.text, "Example Domain");
+    assert.equal(typeof auditPayload.score_100, "number");
+
+    // Call free quick_seo_audit with SSRF target
+    const ssrfCall = await req(4, "tools/call", {
+      name: "quick_seo_audit",
+      arguments: { url: "http://169.254.169.254/latest/meta-data/" },
+    });
+    assert.equal(
+      ssrfCall.isError,
+      true,
+      "SSRF URL must fail with isError: true",
+    );
+    assert.ok(ssrfCall.content[0].text.includes("private_ip"));
+
+    // Call hosted get_workspace_status without API key
+    const hostedCall = await req(5, "tools/call", {
+      name: "get_workspace_status",
+      arguments: {},
+    });
+    assert.equal(hostedCall.isError, true);
+    assert.ok(hostedCall.content[0].text.includes("quick_seo_audit"));
+    assert.ok(
+      hostedCall.content[0].text.includes(
+        "https://www.theseoagent.ai/settings/api-keys",
+      ),
+    );
+
+    assert.equal(
+      nonJson.length,
+      0,
+      `Unexpected stdout noise: ${nonJson.join(" | ")}`,
+    );
+  } finally {
+    child.kill();
+  }
+});
+
+// 7. Zero em-dash check across all source & user-facing docs
+await test("Zero em dashes (U+2014) in src/, README.md, CHANGELOG.md, package.json, server.json", async () => {
+  const files = [
+    join(rootDir, "README.md"),
+    join(rootDir, "CHANGELOG.md"),
+    join(rootDir, "package.json"),
+    join(rootDir, "server.json"),
+    ...readdirSync(join(rootDir, "src"))
+      .filter((f) => f.endsWith(".ts"))
+      .map((f) => join(rootDir, "src", f)),
+  ];
+  for (const file of files) {
+    const content = readFileSync(file, "utf8");
+    assert.equal(
+      content.includes("\u2014"),
+      false,
+      `Found em dash (U+2014) in ${file}`,
+    );
+  }
+});
+
+console.log(`\nALL ${passed} TEST SUITES PASSED!`);
