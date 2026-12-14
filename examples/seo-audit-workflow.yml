@@ -1,0 +1,64 @@
+# Example workflow: zero-key SEO and AI crawler audit on PR previews and production.
+# Copy to .github/workflows/seo-audit.yml in your repository and replace example URLs.
+
+name: SEO & AI Crawler Audit
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  schedule:
+    # Daily production check at 08:00 UTC
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Public HTTPS URL to audit'
+        required: false
+        default: 'https://www.example.com'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  audit-pr-preview:
+    name: Audit PR preview URL
+    if: github.event_name == 'pull_request' && vars.PREVIEW_BASE_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run zero-key SEO & AI crawler audit
+        id: seo
+        uses: jeremy665/theseoagent-mcp@v2
+        with:
+          # Replace with your Vercel, Netlify, or Cloudflare Pages preview URL.
+          url: ${{ vars.PREVIEW_BASE_URL }}
+          fail-on-score: '75'
+          fail-on-blocked-ai-bots: 'true'
+          comment: 'true'
+          github-token: ${{ github.token }}
+
+      - name: Print audit outputs
+        if: always()
+        env:
+          AUDIT_SCORE: ${{ steps.seo.outputs.score }}
+          BLOCKED_COUNT: ${{ steps.seo.outputs.blocked-count }}
+          BLOCKED_BOTS: ${{ steps.seo.outputs.blocked-bots }}
+          ROBOTS_VERIFIED: ${{ steps.seo.outputs.verified }}
+        run: |
+          echo "SEO score: ${AUDIT_SCORE}/100"
+          echo "robots.txt verified: ${ROBOTS_VERIFIED}"
+          echo "Blocked AI search bots (${BLOCKED_COUNT}): ${BLOCKED_BOTS:-none}"
+
+  audit-production:
+    name: Audit production URL
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run zero-key SEO & AI crawler audit
+        id: prod_seo
+        uses: jeremy665/theseoagent-mcp@v2
+        with:
+          url: ${{ inputs.url || 'https://www.example.com' }}
+          fail-on-score: '80'
+          fail-on-blocked-ai-bots: 'true'
+          comment: 'false'

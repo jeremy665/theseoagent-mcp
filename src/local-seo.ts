@@ -11,8 +11,19 @@
 import {
   type RedirectHop,
   type SafeFetchFailureReason,
+  type SafeFetchOptions,
+  type SafeFetchResult,
   safeFetch,
 } from "./safe-fetch.js";
+
+export type SafeFetcher = (
+  url: string,
+  options?: SafeFetchOptions,
+) => Promise<SafeFetchResult>;
+
+export interface LocalToolOptions {
+  fetcher?: SafeFetcher;
+}
 
 export const WORKSPACE_UPGRADE = {
   note: "For live Google Search Console clicks, measured search volume, full-site crawls, and CMS publishing, connect a workspace via OAuth in Claude (https://claude.ai/directory/connectors/the-seo-agent) or set THESEOAGENT_API_KEY.",
@@ -67,6 +78,14 @@ export const AI_CRAWLERS: readonly AiCrawlerSpec[] = [
     vendor: "Apple",
     purpose: "Apple Intelligence training control",
   },
+] as const;
+
+export const AI_SEARCH_CRAWLERS = [
+  "OAI-SearchBot",
+  "ChatGPT-User",
+  "Claude-SearchBot",
+  "Claude-User",
+  "PerplexityBot",
 ] as const;
 
 export const AEO_SCHEMA_TYPES = [
@@ -168,8 +187,17 @@ function parseTagAttributes(tagSource: string): Record<string, string> {
 function looksLikeHtmlDocument(body: string, contentType?: string): boolean {
   const ct = (contentType ?? "").toLowerCase();
   if (ct.includes("text/html") || ct.includes("application/xhtml")) return true;
-  const trimmed = body.trimStart().slice(0, 256).toLowerCase();
-  return trimmed.startsWith("<!doctype html") || trimmed.startsWith("<html");
+  const trimmed = body
+    .replace(/^\uFEFF/, "")
+    .trimStart()
+    .slice(0, 512)
+    .toLowerCase();
+  return (
+    trimmed.startsWith("<!doctype html") ||
+    trimmed.startsWith("<html") ||
+    (trimmed.startsWith("<!--") &&
+      (trimmed.includes("<!doctype html") || trimmed.includes("<html")))
+  );
 }
 
 export function extractTitle(html: string): string | null {
@@ -593,14 +621,19 @@ export function parseSitemapXml(xml: string): {
   };
 }
 
-async function fetchOriginRobotsAndSitemap(origin: string): Promise<{
+async function fetchOriginRobotsAndSitemap(
+  origin: string,
+  fetcher: SafeFetcher = safeFetch,
+): Promise<{
   robots: {
     url: string;
     status: number | null;
     accessible: boolean;
+    verified: boolean;
     bytes: number;
     parsed: ParsedRobotsTxt | null;
     declared_sitemaps: string[];
+    unverified_reason?: string;
     error?: string;
   };
   sitemap: SitemapSummary;
@@ -609,8 +642,8 @@ async function fetchOriginRobotsAndSitemap(origin: string): Promise<{
   const defaultSitemapUrl = `${origin}/sitemap.xml`;
 
   const [robotsRes, defaultSitemapRes] = await Promise.all([
-    safeFetch(robotsUrl, { timeoutMs: 10_000, maxBytes: 512 * 1024 }),
-    safeFetch(defaultSitemapUrl, {
+    fetcher(robotsUrl, { timeoutMs: 10_000, maxBytes: 512 * 1024 }),
+    fetcher(defaultSitemapUrl, {
       timeoutMs: 10_000,
       maxBytes: 2 * 1024 * 1024,
     }),
@@ -618,9 +651,11 @@ async function fetchOriginRobotsAndSitemap(origin: string): Promise<{
 
   let robotsParsed: ParsedRobotsTxt | null = null;
   let robotsAccessible = false;
+  let robotsVerified = false;
   let robotsStatus: number | null = null;
   let robotsBytes = 0;
   let robotsError: string | undefined;
+  let robotsUnverifiedReason: string | undefined;
 
   if (robotsRes.ok) {
     robotsStatus = robotsRes.status;
@@ -631,17 +666,43 @@ async function fetchOriginRobotsAndSitemap(origin: string): Promise<{
     );
     if (robotsRes.status >= 200 && robotsRes.status < 300 && !isHtmlFallback) {
       robotsAccessible = true;
+      robotsVerified = true;
       robotsParsed = parseRobotsTxt(robotsRes.bodyText);
+    } else if (robotsRes.status === 404 || robotsRes.status === 410) {
+      // RFC 9309 Section 2.3.1.3: HTTP 404/410 means no robots.txt exists (default allow).
+      robotsAccessible = false;
+      robotsVerified = true;
     } else if (
       isHtmlFallback &&
       robotsRes.status >= 200 &&
       robotsRes.status < 300
     ) {
+      robotsAccessible = false;
+      robotsVerified = false;
       robotsError =
-        "Returned HTML instead of plain-text robots.txt (soft 404).";
+        "Returned HTML instead of plain-text robots.txt (soft 404 or challenge page).";
+      robotsUnverifiedReason = robotsError;
+    } else if (robotsRes.status === 403 || robotsRes.status === 429) {
+      robotsAccessible = false;
+      robotsVerified = false;
+      robotsError = `robots.txt blocked by WAF or access control (HTTP ${robotsRes.status}).`;
+      robotsUnverifiedReason = robotsError;
+    } else if (robotsRes.status >= 500) {
+      robotsAccessible = false;
+      robotsVerified = false;
+      robotsError = `robots.txt returned server error (HTTP ${robotsRes.status}).`;
+      robotsUnverifiedReason = robotsError;
+    } else {
+      robotsAccessible = false;
+      robotsVerified = false;
+      robotsError = `robots.txt returned HTTP ${robotsRes.status}; rules could not be verified.`;
+      robotsUnverifiedReason = robotsError;
     }
   } else {
+    robotsAccessible = false;
+    robotsVerified = false;
     robotsError = robotsRes.message;
+    robotsUnverifiedReason = `robots.txt fetch failed (${robotsRes.reason}): ${robotsRes.message}`;
   }
 
   const declaredSitemaps = robotsParsed?.sitemaps ?? [];
@@ -699,7 +760,7 @@ async function fetchOriginRobotsAndSitemap(origin: string): Promise<{
   if (!sitemapSummary.accessible && declaredSitemaps.length > 0) {
     const firstDeclared = declaredSitemaps[0]!;
     if (firstDeclared !== defaultSitemapUrl) {
-      const fallbackRes = await safeFetch(firstDeclared, {
+      const fallbackRes = await fetcher(firstDeclared, {
         timeoutMs: 10_000,
         maxBytes: 2 * 1024 * 1024,
       });
@@ -715,9 +776,13 @@ async function fetchOriginRobotsAndSitemap(origin: string): Promise<{
       url: robotsRes.ok ? robotsRes.finalUrl : robotsUrl,
       status: robotsStatus,
       accessible: robotsAccessible,
+      verified: robotsVerified,
       bytes: robotsBytes,
       parsed: robotsParsed,
       declared_sitemaps: declaredSitemaps,
+      ...(robotsUnverifiedReason
+        ? { unverified_reason: robotsUnverifiedReason }
+        : {}),
       ...(robotsError ? { error: robotsError } : {}),
     },
     sitemap: sitemapSummary,
@@ -787,7 +852,9 @@ export interface QuickSeoAuditResult {
     url: string;
     status: number | null;
     accessible: boolean;
+    verified: boolean;
     declared_sitemaps: string[];
+    unverified_reason?: string;
     error?: string;
   };
   sitemap_xml: SitemapSummary;
@@ -811,14 +878,19 @@ export class LocalToolError extends Error {
 
 export async function quickSeoAudit(
   rawUrl: string,
+  options: LocalToolOptions = {},
 ): Promise<QuickSeoAuditResult> {
-  const pageRes = await safeFetch(rawUrl);
+  const fetcher = options.fetcher ?? safeFetch;
+  const pageRes = await fetcher(rawUrl);
   if (!pageRes.ok) {
     throw new LocalToolError(pageRes.reason, pageRes.message);
   }
 
   const finalOrigin = new URL(pageRes.finalUrl).origin;
-  const { robots, sitemap } = await fetchOriginRobotsAndSitemap(finalOrigin);
+  const { robots, sitemap } = await fetchOriginRobotsAndSitemap(
+    finalOrigin,
+    fetcher,
+  );
 
   const html = pageRes.bodyText;
   const titleText = extractTitle(html);
@@ -1213,7 +1285,11 @@ export async function quickSeoAudit(
       url: robots.url,
       status: robots.status,
       accessible: robots.accessible,
+      verified: robots.verified,
       declared_sitemaps: robots.declared_sitemaps,
+      ...(robots.unverified_reason
+        ? { unverified_reason: robots.unverified_reason }
+        : {}),
       ...(robots.error ? { error: robots.error } : {}),
     },
     sitemap_xml: sitemap,
@@ -1229,7 +1305,7 @@ export interface AiCrawlerCheckEntry {
   crawler: string;
   vendor: string;
   purpose: string;
-  status: "allowed" | "blocked";
+  status: "allowed" | "blocked" | "unverified";
   matched_group: string | null;
   matched_rule: string | null;
 }
@@ -1242,13 +1318,16 @@ export interface AiCrawlersCheckResult {
     url: string;
     status: number | null;
     accessible: boolean;
+    verified: boolean;
     bytes: number;
+    unverified_reason?: string;
     error?: string;
   };
   crawlers: AiCrawlerCheckEntry[];
   summary: {
     allowed_count: number;
     blocked_count: number;
+    unverified_count: number;
     total_crawlers: number;
   };
   llms_txt: {
@@ -1271,8 +1350,10 @@ export interface AiCrawlersCheckResult {
 
 export async function checkAiCrawlers(
   rawUrl: string,
+  options: LocalToolOptions = {},
 ): Promise<AiCrawlersCheckResult> {
-  const pageRes = await safeFetch(rawUrl);
+  const fetcher = options.fetcher ?? safeFetch;
+  const pageRes = await fetcher(rawUrl);
   if (!pageRes.ok) {
     throw new LocalToolError(pageRes.reason, pageRes.message);
   }
@@ -1283,11 +1364,23 @@ export async function checkAiCrawlers(
   const llmsUrl = `${origin}/llms.txt`;
 
   const [{ robots, sitemap }, llmsRes] = await Promise.all([
-    fetchOriginRobotsAndSitemap(origin),
-    safeFetch(llmsUrl, { timeoutMs: 10_000, maxBytes: 512 * 1024 }),
+    fetchOriginRobotsAndSitemap(origin, fetcher),
+    fetcher(llmsUrl, { timeoutMs: 10_000, maxBytes: 512 * 1024 }),
   ]);
 
   const crawlers: AiCrawlerCheckEntry[] = AI_CRAWLERS.map((spec) => {
+    if (!robots.verified) {
+      return {
+        crawler: spec.name,
+        vendor: spec.vendor,
+        purpose: spec.purpose,
+        status: "unverified",
+        matched_group: null,
+        matched_rule:
+          robots.unverified_reason ??
+          `unverified (robots.txt HTTP ${robots.status ?? "unreachable"})`,
+      };
+    }
     if (!robots.accessible || !robots.parsed) {
       return {
         crawler: spec.name,
@@ -1295,10 +1388,7 @@ export async function checkAiCrawlers(
         purpose: spec.purpose,
         status: "allowed",
         matched_group: null,
-        matched_rule:
-          robots.status === 404
-            ? "default allow (robots.txt returned 404)"
-            : `default allow (robots.txt HTTP ${robots.status ?? "unreachable"})`,
+        matched_rule: `default allow (robots.txt returned ${robots.status})`,
       };
     }
     const evaluated = evaluateRobotsForCrawler(
@@ -1315,7 +1405,10 @@ export async function checkAiCrawlers(
   });
 
   const allowedCount = crawlers.filter((c) => c.status === "allowed").length;
-  const blockedCount = crawlers.length - allowedCount;
+  const blockedCount = crawlers.filter((c) => c.status === "blocked").length;
+  const unverifiedCount = crawlers.filter(
+    (c) => c.status === "unverified",
+  ).length;
 
   let llmsAccessible = false;
   let llmsStatus: number | null = null;
@@ -1363,16 +1456,15 @@ export async function checkAiCrawlers(
   }
 
   const recommendations: string[] = [];
+  if (!robots.verified) {
+    recommendations.push(
+      `Could not verify /robots.txt (${robots.unverified_reason ?? "unreachable"}). Ensure /robots.txt serves HTTP 200 text/plain (or HTTP 404 if intentionally absent) without WAF blocks or HTML challenge pages.`,
+    );
+  }
   const blockedSearchBots = crawlers.filter(
     (c) =>
       c.status === "blocked" &&
-      [
-        "OAI-SearchBot",
-        "ChatGPT-User",
-        "Claude-SearchBot",
-        "Claude-User",
-        "PerplexityBot",
-      ].includes(c.crawler),
+      (AI_SEARCH_CRAWLERS as readonly string[]).includes(c.crawler),
   );
   if (blockedSearchBots.length > 0) {
     recommendations.push(
@@ -1408,13 +1500,18 @@ export async function checkAiCrawlers(
       url: robots.url,
       status: robots.status,
       accessible: robots.accessible,
+      verified: robots.verified,
       bytes: robots.bytes,
+      ...(robots.unverified_reason
+        ? { unverified_reason: robots.unverified_reason }
+        : {}),
       ...(robots.error ? { error: robots.error } : {}),
     },
     crawlers,
     summary: {
       allowed_count: allowedCount,
       blocked_count: blockedCount,
+      unverified_count: unverifiedCount,
       total_crawlers: crawlers.length,
     },
     llms_txt: {

@@ -136,18 +136,31 @@ export function formatAiCheckReport(res: AiCrawlersCheckResult): string {
   const lines: string[] = [];
   lines.push(`AI CRAWLERS & AEO CHECK: ${res.final_url}`);
   lines.push("=".repeat(72));
+  const crawlerHeadline = res.robots_txt.verified
+    ? `AI Crawlers Allowed: ${res.summary.allowed_count}/${res.summary.total_crawlers}`
+    : `AI Crawlers: UNVERIFIED (${res.summary.unverified_count}/${res.summary.total_crawlers})`;
+  const robotsHeadline = res.robots_txt.accessible
+    ? `HTTP ${res.robots_txt.status}`
+    : res.robots_txt.verified
+      ? `HTTP ${res.robots_txt.status} (default allow)`
+      : `UNVERIFIED (HTTP ${res.robots_txt.status ?? "err"})`;
   lines.push(
-    `AI Crawlers Allowed: ${res.summary.allowed_count}/${res.summary.total_crawlers}  |  robots.txt: ${res.robots_txt.accessible ? `HTTP ${res.robots_txt.status}` : `HTTP ${res.robots_txt.status ?? "err"}`}  |  llms.txt: ${res.llms_txt.accessible ? `LIVE (${res.llms_txt.line_count} lines)` : "Missing"}`,
+    `${crawlerHeadline}  |  robots.txt: ${robotsHeadline}  |  llms.txt: ${res.llms_txt.accessible ? `LIVE (${res.llms_txt.line_count} lines)` : "Missing"}`,
   );
   lines.push("");
   lines.push(
-    `  ${pad("CRAWLER", 19)} ${pad("VENDOR", 12)} ${pad("STATUS", 10)} MATCHED RULE`,
+    `  ${pad("CRAWLER", 19)} ${pad("VENDOR", 12)} ${pad("STATUS", 12)} MATCHED RULE`,
   );
-  lines.push("  " + "-".repeat(68));
+  lines.push("  " + "-".repeat(70));
   for (const c of res.crawlers) {
-    const statusLabel = c.status === "allowed" ? "ALLOW" : "BLOCK";
+    const statusLabel =
+      c.status === "allowed"
+        ? "ALLOW"
+        : c.status === "blocked"
+          ? "BLOCK"
+          : "UNVERIFIED";
     lines.push(
-      `  ${pad(c.crawler, 19)} ${pad(c.vendor, 12)} ${pad(statusLabel, 10)} ${c.matched_rule ?? ""}`,
+      `  ${pad(c.crawler, 19)} ${pad(c.vendor, 12)} ${pad(statusLabel, 12)} ${c.matched_rule ?? ""}`,
     );
   }
   lines.push("");

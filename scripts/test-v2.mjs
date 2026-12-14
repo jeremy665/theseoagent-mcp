@@ -169,6 +169,213 @@ Sitemap: https://example.com/sitemap_index.xml
   );
 });
 
+// 2b. RFC 9309 robots.txt unverified vs 404/410 default-allow behavior
+await test("checkAiCrawlers marks 503/403/429/HTML/timeout robots.txt as unverified (never 9/9 allowed) while 404/410 default-allow", async () => {
+  const okPage = {
+    ok: true,
+    requestedUrl: "https://mock.example.com/",
+    finalUrl: "https://mock.example.com/",
+    status: 200,
+    redirectChain: [],
+    ttfbMs: 40,
+    totalMs: 60,
+    headers: { "content-type": "text/html; charset=utf-8" },
+    bodyText: "<!doctype html><html><head><title>Mock</title></head><body><h1>Hi</h1></body></html>",
+    bytesRead: 84,
+    truncated: false,
+  };
+  const notFound = (url) => ({
+    ok: true,
+    requestedUrl: url,
+    finalUrl: url,
+    status: 404,
+    redirectChain: [],
+    ttfbMs: 10,
+    totalMs: 15,
+    headers: { "content-type": "text/html" },
+    bodyText: "<!doctype html><html><body>404 Not Found</body></html>",
+    bytesRead: 54,
+    truncated: false,
+  });
+
+  const makeFetcher = (robotsResponse) => async (url) => {
+    if (url.endsWith("/robots.txt")) return robotsResponse;
+    if (url.endsWith("/sitemap.xml") || url.endsWith("/llms.txt")) {
+      return notFound(url);
+    }
+    return okPage;
+  };
+
+  // Case 1: HTTP 503 -> unverified, NOT 9/9 allowed
+  const res503 = await checkAiCrawlers(
+    "https://mock.example.com/",
+    {
+      fetcher: makeFetcher({
+        ok: true,
+        requestedUrl: "https://mock.example.com/robots.txt",
+        finalUrl: "https://mock.example.com/robots.txt",
+        status: 503,
+        redirectChain: [],
+        ttfbMs: 25,
+        totalMs: 30,
+        headers: { "content-type": "text/plain" },
+        bodyText: "Service Unavailable",
+        bytesRead: 19,
+        truncated: false,
+      }),
+    },
+  );
+  assert.equal(res503.robots_txt.accessible, false);
+  assert.equal(res503.robots_txt.verified, false);
+  assert.ok(res503.robots_txt.unverified_reason?.includes("503"));
+  assert.equal(res503.summary.allowed_count, 0);
+  assert.equal(res503.summary.blocked_count, 0);
+  assert.equal(res503.summary.unverified_count, 9);
+  assert.ok(res503.crawlers.every((c) => c.status === "unverified"));
+
+  // Case 2: HTTP 200 HTML challenge / soft 404 -> unverified, NOT 9/9 allowed
+  const resHtml = await checkAiCrawlers(
+    "https://mock.example.com/",
+    {
+      fetcher: makeFetcher({
+        ok: true,
+        requestedUrl: "https://mock.example.com/robots.txt",
+        finalUrl: "https://mock.example.com/robots.txt",
+        status: 200,
+        redirectChain: [],
+        ttfbMs: 25,
+        totalMs: 30,
+        headers: { "content-type": "text/plain" },
+        bodyText: "<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>Challenge</body></html>",
+        bytesRead: 95,
+        truncated: false,
+      }),
+    },
+  );
+  assert.equal(resHtml.robots_txt.accessible, false);
+  assert.equal(resHtml.robots_txt.verified, false);
+  assert.ok(resHtml.robots_txt.unverified_reason?.includes("HTML"));
+  assert.equal(resHtml.summary.allowed_count, 0);
+  assert.equal(resHtml.summary.unverified_count, 9);
+  assert.ok(resHtml.crawlers.every((c) => c.status === "unverified"));
+
+  // Case 3: HTTP 403 WAF block -> unverified
+  const res403 = await checkAiCrawlers(
+    "https://mock.example.com/",
+    {
+      fetcher: makeFetcher({
+        ok: true,
+        requestedUrl: "https://mock.example.com/robots.txt",
+        finalUrl: "https://mock.example.com/robots.txt",
+        status: 403,
+        redirectChain: [],
+        ttfbMs: 20,
+        totalMs: 25,
+        headers: { "content-type": "text/html" },
+        bodyText: "<html><body>Forbidden</body></html>",
+        bytesRead: 35,
+        truncated: false,
+      }),
+    },
+  );
+  assert.equal(res403.robots_txt.accessible, false);
+  assert.equal(res403.robots_txt.verified, false);
+  assert.equal(res403.summary.allowed_count, 0);
+  assert.equal(res403.summary.unverified_count, 9);
+
+  // Case 4: HTTP 429 rate limit -> unverified
+  const res429 = await checkAiCrawlers(
+    "https://mock.example.com/",
+    {
+      fetcher: makeFetcher({
+        ok: true,
+        requestedUrl: "https://mock.example.com/robots.txt",
+        finalUrl: "https://mock.example.com/robots.txt",
+        status: 429,
+        redirectChain: [],
+        ttfbMs: 20,
+        totalMs: 25,
+        headers: { "content-type": "text/plain" },
+        bodyText: "Too Many Requests",
+        bytesRead: 17,
+        truncated: false,
+      }),
+    },
+  );
+  assert.equal(res429.robots_txt.verified, false);
+  assert.equal(res429.summary.unverified_count, 9);
+
+  // Case 5: Network timeout -> unverified
+  const resTimeout = await checkAiCrawlers(
+    "https://mock.example.com/",
+    {
+      fetcher: makeFetcher({
+        ok: false,
+        reason: "timeout",
+        message: "Request timed out after 10000ms.",
+        requestedUrl: "https://mock.example.com/robots.txt",
+        redirectChain: [],
+      }),
+    },
+  );
+  assert.equal(resTimeout.robots_txt.accessible, false);
+  assert.equal(resTimeout.robots_txt.verified, false);
+  assert.equal(resTimeout.summary.allowed_count, 0);
+  assert.equal(resTimeout.summary.unverified_count, 9);
+
+  // Case 6: HTTP 404 (even with HTML 404 body) -> RFC 9309 default allow (verified: true)
+  const res404 = await checkAiCrawlers(
+    "https://mock.example.com/",
+    { fetcher: makeFetcher(notFound("https://mock.example.com/robots.txt")) },
+  );
+  assert.equal(res404.robots_txt.accessible, false);
+  assert.equal(res404.robots_txt.verified, true);
+  assert.equal(res404.summary.allowed_count, 9);
+  assert.equal(res404.summary.blocked_count, 0);
+  assert.equal(res404.summary.unverified_count, 0);
+  assert.ok(res404.crawlers.every((c) => c.status === "allowed"));
+
+  // Case 7: HTTP 410 Gone -> RFC 9309 default allow (verified: true)
+  const res410 = await checkAiCrawlers(
+    "https://mock.example.com/",
+    {
+      fetcher: makeFetcher({
+        ...notFound("https://mock.example.com/robots.txt"),
+        status: 410,
+      }),
+    },
+  );
+  assert.equal(res410.robots_txt.accessible, false);
+  assert.equal(res410.robots_txt.verified, true);
+  assert.equal(res410.summary.allowed_count, 9);
+  assert.equal(res410.summary.unverified_count, 0);
+
+  // Case 8: HTTP 200 valid plain text -> parsed rules normally
+  const res200 = await checkAiCrawlers(
+    "https://mock.example.com/",
+    {
+      fetcher: makeFetcher({
+        ok: true,
+        requestedUrl: "https://mock.example.com/robots.txt",
+        finalUrl: "https://mock.example.com/robots.txt",
+        status: 200,
+        redirectChain: [],
+        ttfbMs: 15,
+        totalMs: 20,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+        bodyText: "User-agent: GPTBot\nDisallow: /\n\nUser-agent: OAI-SearchBot\nDisallow: /\n",
+        bytesRead: 66,
+        truncated: false,
+      }),
+    },
+  );
+  assert.equal(res200.robots_txt.accessible, true);
+  assert.equal(res200.robots_txt.verified, true);
+  assert.equal(res200.summary.allowed_count, 7);
+  assert.equal(res200.summary.blocked_count, 2);
+  assert.equal(res200.summary.unverified_count, 0);
+});
+
 // 3. Hosted MCP bridge (JSON, SSE, and 401 handling)
 await test("Hosted MCP bridge proxies JSON-RPC, parses SSE responses, and surfaces 401 cleanly", async () => {
   const sseSample = `event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\\"ok\\":true}"}]}}\n\n`;
@@ -314,6 +521,8 @@ await test("Live check_ai_crawlers on https://www.theseoagent.ai", async () => {
     assert.ok(names.includes(spec.name), `Missing crawler ${spec.name}`);
   }
   assert.equal(res.robots_txt.accessible, true);
+  assert.equal(res.robots_txt.verified, true);
+  assert.equal(res.summary.unverified_count, 0);
   assert.ok(Array.isArray(res.aeo_schemas.present));
   assert.ok(Array.isArray(res.aeo_schemas.missing));
   assert.equal(
@@ -531,12 +740,15 @@ await test("MCP stdio E2E: initialize, 26 tools w/ annotations, free tools work 
 });
 
 // 7. Zero em-dash check across all source & user-facing docs
-await test("Zero em dashes (U+2014) in src/, README.md, CHANGELOG.md, package.json, server.json", async () => {
+await test("Zero em dashes (U+2014) in src/, README.md, CHANGELOG.md, package.json, server.json, action.yml, scripts/action.mjs, examples/", async () => {
   const files = [
     join(rootDir, "README.md"),
     join(rootDir, "CHANGELOG.md"),
     join(rootDir, "package.json"),
     join(rootDir, "server.json"),
+    join(rootDir, "action.yml"),
+    join(rootDir, "scripts", "action.mjs"),
+    join(rootDir, "examples", "seo-audit-workflow.yml"),
     ...readdirSync(join(rootDir, "src"))
       .filter((f) => f.endsWith(".ts"))
       .map((f) => join(rootDir, "src", f)),

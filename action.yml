@@ -1,0 +1,70 @@
+name: 'The SEO Agent Audit'
+description: 'Zero-key technical SEO audit, 9-bot AI crawler check, and llms.txt verification for PR previews and production URLs.'
+author: 'The SEO Agent'
+branding:
+  icon: 'search'
+  color: 'blue'
+
+inputs:
+  url:
+    description: 'Public HTTPS URL to audit (for example, a preview deployment URL or production URL).'
+    required: true
+  fail-on-score:
+    description: 'Minimum SEO score (0-100) required to pass. Set to 0 to never fail on score.'
+    required: false
+    default: '0'
+  fail-on-blocked-ai-bots:
+    description: 'When true, fail if any AI search/retrieval crawler is blocked or if robots.txt cannot be verified.'
+    required: false
+    default: 'false'
+  comment:
+    description: 'When true on a pull_request event with github-token, upsert a single sticky PR comment.'
+    required: false
+    default: 'false'
+  github-token:
+    description: 'GitHub token used to post or update sticky PR comments (pass github.token).'
+    required: false
+    default: ''
+
+outputs:
+  score:
+    description: 'Technical and on-page SEO score (0-100).'
+    value: ${{ steps.audit.outputs.score }}
+  blocked-count:
+    description: 'Number of blocked AI search/retrieval crawlers.'
+    value: ${{ steps.audit.outputs.blocked-count }}
+  blocked-bots:
+    description: 'Comma-separated list of blocked AI search/retrieval crawlers.'
+    value: ${{ steps.audit.outputs.blocked-bots }}
+  verified:
+    description: 'Whether robots.txt could be verified (true or false).'
+    value: ${{ steps.audit.outputs.verified }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: '24'
+
+    - name: Install and build theseoagent-mcp
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_ACTION_PATH"
+        if [ ! -d node_modules ] || [ ! -f dist/local-seo.js ]; then
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+        fi
+
+    - name: Run SEO and AI crawler audit
+      id: audit
+      shell: bash
+      env:
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_FAIL_ON_SCORE: ${{ inputs.fail-on-score }}
+        INPUT_FAIL_ON_BLOCKED_AI_BOTS: ${{ inputs.fail-on-blocked-ai-bots }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action.mjs"
