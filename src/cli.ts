@@ -19,6 +19,11 @@ import {
   quickSeoAudit,
 } from "./local-seo.js";
 
+const CLI_UTM_QUERY =
+  "utm_source=mcp_cli&utm_medium=cli&utm_campaign=zero_key_audit";
+export const CLI_API_KEYS_URL = `https://www.theseoagent.ai/settings/api-keys?${CLI_UTM_QUERY}`;
+export const CLI_CONNECT_MCP_URL = `https://www.theseoagent.ai/connect/mcp?${CLI_UTM_QUERY}`;
+
 function pad(text: string, width: number): string {
   if (text.length >= width) return text.slice(0, width);
   return text + " ".repeat(width - text.length);
@@ -66,7 +71,8 @@ export function formatHelp(version: string): string {
     "MCP SETUP:",
     "  Claude Code:  claude mcp add theseoagent -- npx -y theseoagent-mcp",
     "  Hosted OAuth: https://claude.ai/directory/connectors/the-seo-agent",
-    "  API Keys:     https://www.theseoagent.ai/settings/api-keys (set THESEOAGENT_API_KEY)",
+    `  API Keys:     ${CLI_API_KEYS_URL} (set THESEOAGENT_API_KEY)`,
+    `  Connect MCP:  ${CLI_CONNECT_MCP_URL}`,
   ].join("\n");
 }
 
@@ -129,6 +135,7 @@ export function formatAuditReport(res: QuickSeoAuditResult): string {
   }
   lines.push("");
   lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
+  lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
 
@@ -189,6 +196,7 @@ export function formatAiCheckReport(res: AiCrawlersCheckResult): string {
   }
   lines.push("");
   lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
+  lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
 
@@ -305,6 +313,7 @@ export function formatCompareReport(res: CompareSeoPagesResult): string {
   }
   lines.push("");
   lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
+  lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
 

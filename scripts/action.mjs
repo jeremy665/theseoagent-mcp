@@ -21,8 +21,9 @@ import {
 import { validatePublicUrl } from "../dist/safe-fetch.js";
 
 export const COMMENT_MARKER = "<!-- theseoagent-seo-audit -->";
-const FOOTER_LINK =
-  "Automated daily SEO & AEO monitoring + 23 hosted MCP tools: [The SEO Agent](https://www.theseoagent.ai/connect/mcp)";
+export const ACTION_UTM_URL =
+  "https://www.theseoagent.ai/connect/mcp?utm_source=github_action&utm_medium=ci&utm_campaign=zero_key_audit";
+const FOOTER_LINK = `Automated daily SEO & AEO monitoring + 23 hosted MCP tools: [The SEO Agent](${ACTION_UTM_URL})`;
 
 const SEARCH_CRAWLER_SET = new Set(AI_SEARCH_CRAWLERS);
 

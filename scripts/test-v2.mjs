@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { callHostedMcpTool, parseSseJsonRpc } from "../dist/hosted-bridge.js";
+import { CLI_API_KEYS_URL, CLI_CONNECT_MCP_URL } from "../dist/cli.js";
 import {
   AI_CRAWLERS,
   checkAiCrawlers,
@@ -548,7 +549,21 @@ await test("Live compare_seo_pages on https://www.theseoagent.ai vs https://exam
 });
 
 // 5. CLI mode tests
-await test("CLI --version and --help work cleanly", async () => {
+await test("CLI --version and --help work cleanly with UTM attribution links", async () => {
+  const expectedApiKeysUrl =
+    "https://www.theseoagent.ai/settings/api-keys?utm_source=mcp_cli&utm_medium=cli&utm_campaign=zero_key_audit";
+  const expectedConnectUrl =
+    "https://www.theseoagent.ai/connect/mcp?utm_source=mcp_cli&utm_medium=cli&utm_campaign=zero_key_audit";
+
+  assert.equal(CLI_API_KEYS_URL, expectedApiKeysUrl);
+  assert.equal(CLI_CONNECT_MCP_URL, expectedConnectUrl);
+  for (const rawUrl of [CLI_API_KEYS_URL, CLI_CONNECT_MCP_URL]) {
+    const parsed = new URL(rawUrl);
+    assert.equal(parsed.searchParams.get("utm_source"), "mcp_cli");
+    assert.equal(parsed.searchParams.get("utm_medium"), "cli");
+    assert.equal(parsed.searchParams.get("utm_campaign"), "zero_key_audit");
+  }
+
   const ver = await runCliProc(["--version"]);
   assert.equal(ver.code, 0);
   assert.equal(ver.stdout.trim(), "2.0.0");
@@ -558,13 +573,18 @@ await test("CLI --version and --help work cleanly", async () => {
   assert.ok(help.stdout.includes("audit <url>"));
   assert.ok(help.stdout.includes("ai-check <url>"));
   assert.ok(help.stdout.includes("compare <url>"));
+  assert.ok(help.stdout.includes(expectedApiKeysUrl));
+  assert.ok(help.stdout.includes(expectedConnectUrl));
 });
 
-await test("CLI audit, ai-check, compare (text + --json) and SSRF rejection", async () => {
-  const [auditTxt, auditJson, aiJson, cmpTxt, cmpJson, ssrfBlock] =
+await test("CLI audit, ai-check, compare (text + --json) include UTM CTA and SSRF rejection", async () => {
+  const expectedConnectUrl =
+    "https://www.theseoagent.ai/connect/mcp?utm_source=mcp_cli&utm_medium=cli&utm_campaign=zero_key_audit";
+  const [auditTxt, auditJson, aiTxt, aiJson, cmpTxt, cmpJson, ssrfBlock] =
     await Promise.all([
       runCliProc(["audit", "https://example.com"]),
       runCliProc(["audit", "https://www.theseoagent.ai", "--json"]),
+      runCliProc(["ai-check", "https://www.theseoagent.ai"]),
       runCliProc(["ai-check", "https://www.theseoagent.ai", "--json"]),
       runCliProc([
         "compare",
@@ -583,11 +603,16 @@ await test("CLI audit, ai-check, compare (text + --json) and SSRF rejection", as
   assert.equal(auditTxt.code, 0);
   assert.ok(auditTxt.stdout.includes("SEO AUDIT REPORT"));
   assert.ok(auditTxt.stdout.includes("Example Domain"));
+  assert.ok(auditTxt.stdout.includes(expectedConnectUrl));
 
   assert.equal(auditJson.code, 0);
   const parsedAudit = JSON.parse(auditJson.stdout);
   assert.equal(parsedAudit.http_status, 200);
   assert.equal(typeof parsedAudit.score_100, "number");
+
+  assert.equal(aiTxt.code, 0);
+  assert.ok(aiTxt.stdout.includes("AI CRAWLERS & AEO CHECK"));
+  assert.ok(aiTxt.stdout.includes(expectedConnectUrl));
 
   assert.equal(aiJson.code, 0);
   const parsedAi = JSON.parse(aiJson.stdout);
@@ -595,6 +620,7 @@ await test("CLI audit, ai-check, compare (text + --json) and SSRF rejection", as
 
   assert.equal(cmpTxt.code, 0);
   assert.ok(cmpTxt.stdout.includes("SEO PAGE COMPARISON"));
+  assert.ok(cmpTxt.stdout.includes(expectedConnectUrl));
 
   assert.equal(cmpJson.code, 0);
   const parsedCmp = JSON.parse(cmpJson.stdout);

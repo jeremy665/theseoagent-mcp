@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 
 import { checkAiCrawlers, quickSeoAudit } from "../dist/local-seo.js";
 import {
+  ACTION_UTM_URL,
   COMMENT_MARKER,
   formatGithubOutput,
   runAction,
@@ -217,9 +218,22 @@ await test("Live subprocess action run writes GITHUB_OUTPUT & GITHUB_STEP_SUMMAR
     assert.ok(summary.includes("### AI Crawlers (RFC 9309)"));
     assert.ok(summary.includes("OAI-SearchBot"));
     assert.ok(summary.includes("llms.txt"));
+    const expectedActionUrl =
+      "https://www.theseoagent.ai/connect/mcp?utm_source=github_action&utm_medium=ci&utm_campaign=zero_key_audit";
+    assert.equal(ACTION_UTM_URL, expectedActionUrl);
+    const parsedActionUrl = new URL(ACTION_UTM_URL);
+    assert.equal(
+      parsedActionUrl.searchParams.get("utm_source"),
+      "github_action",
+    );
+    assert.equal(parsedActionUrl.searchParams.get("utm_medium"), "ci");
+    assert.equal(
+      parsedActionUrl.searchParams.get("utm_campaign"),
+      "zero_key_audit",
+    );
     assert.ok(
       summary.includes(
-        "Automated daily SEO & AEO monitoring + 23 hosted MCP tools: [The SEO Agent](https://www.theseoagent.ai/connect/mcp)",
+        `Automated daily SEO & AEO monitoring + 23 hosted MCP tools: [The SEO Agent](${expectedActionUrl})`,
       ),
     );
     assert.equal(summary.includes("\u2014"), false, "Summary must not contain em dashes");
@@ -530,6 +544,11 @@ await test("Sticky PR comment POSTs once, PATCHes on second run, and warns clean
     assert.equal(postCount, 1);
     assert.equal(patchCount, 0);
     assert.ok(storedComments[0].body.includes(COMMENT_MARKER));
+    assert.ok(
+      storedComments[0].body.includes(
+        "Automated daily SEO & AEO monitoring + 23 hosted MCP tools: [The SEO Agent](https://www.theseoagent.ai/connect/mcp?utm_source=github_action&utm_medium=ci&utm_campaign=zero_key_audit)",
+      ),
+    );
 
     // Run 2: PATCH existing sticky comment (no duplicate)
     const run2 = await runAction(baseEnv, {
