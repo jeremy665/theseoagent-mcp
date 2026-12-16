@@ -18,6 +18,10 @@ import http from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const PKG_VERSION = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).version;
+
 import { callHostedMcpTool, parseSseJsonRpc } from "../dist/hosted-bridge.js";
 import { CLI_API_KEYS_URL, CLI_CONNECT_MCP_URL } from "../dist/cli.js";
 import {
@@ -449,7 +453,7 @@ await test("Hosted MCP bridge proxies JSON-RPC, parses SSE responses, and surfac
     const jsonRes = await callHostedMcpTool(
       "get_workspace_status",
       { site: "acme.com" },
-      "2.0.0",
+      PKG_VERSION,
     );
     assert.ok(!jsonRes.isError);
     const jsonBody = JSON.parse(jsonRes.content[0].text);
@@ -457,7 +461,7 @@ await test("Hosted MCP bridge proxies JSON-RPC, parses SSE responses, and surfac
     assert.equal(jsonBody.args.site, "acme.com");
 
     // SSE response
-    const sseRes = await callHostedMcpTool("get_site_audit", {}, "2.0.0");
+    const sseRes = await callHostedMcpTool("get_site_audit", {}, PKG_VERSION);
     assert.ok(!sseRes.isError);
     assert.equal(JSON.parse(sseRes.content[0].text).sse, true);
 
@@ -466,7 +470,7 @@ await test("Hosted MCP bridge proxies JSON-RPC, parses SSE responses, and surfac
     const unauthRes = await callHostedMcpTool(
       "get_workspace_status",
       {},
-      "2.0.0",
+      PKG_VERSION,
     );
     assert.equal(unauthRes.isError, true);
     assert.ok(unauthRes.content[0].text.includes("unauthorized"));
@@ -566,7 +570,7 @@ await test("CLI --version and --help work cleanly with UTM attribution links", a
 
   const ver = await runCliProc(["--version"]);
   assert.equal(ver.code, 0);
-  assert.equal(ver.stdout.trim(), "2.0.0");
+  assert.equal(ver.stdout.trim(), PKG_VERSION);
 
   const help = await runCliProc(["--help"]);
   assert.equal(help.code, 0);
@@ -684,7 +688,7 @@ await test("MCP stdio E2E: initialize, 26 tools w/ annotations, free tools work 
       clientInfo: { name: "v2-e2e", version: "1.0.0" },
     });
     assert.equal(init.serverInfo.name, "theseoagent");
-    assert.equal(init.serverInfo.version, "2.0.0");
+    assert.equal(init.serverInfo.version, PKG_VERSION);
     send({ jsonrpc: "2.0", method: "notifications/initialized" });
 
     const list = await req(2, "tools/list", {});

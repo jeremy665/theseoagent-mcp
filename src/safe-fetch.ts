@@ -17,6 +17,7 @@
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
+import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { performance } from "node:perf_hooks";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
@@ -72,8 +73,12 @@ export interface SafeFetchOptions {
   userAgent?: string;
 }
 
+const { version: PKG_VERSION } = createRequire(import.meta.url)(
+  "../package.json",
+) as { version: string };
+
 const DEFAULT_USER_AGENT =
-  "theseoagent-mcp/2.0.0 (+https://www.theseoagent.ai/connect/mcp)";
+  `theseoagent-mcp/${PKG_VERSION} (+https://www.theseoagent.ai/connect/mcp)`;
 
 const BLOCKED_EXACT_HOSTS = new Set([
   "localhost",

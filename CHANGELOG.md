@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.1
+
+Patch release: RFC 9309 robots.txt verification hardening, zero-key GitHub Action, CLI attribution links, and coordinated registry publishing.
+
+- **RFC 9309 `robots.txt` `UNVERIFIED` handling:** `check_ai_crawlers` now reports `unverified` (never falsely `9/9 allowed`) when `/robots.txt` returns 5xx, 403/429 WAF blocks, timeouts, or non-text HTML challenge pages, while preserving RFC 9309 default-allow on HTTP 404/410.
+- **Zero-key GitHub Action (`jeremy665/theseoagent-mcp@v2`):** Runs technical SEO and AI crawler checks directly in CI with step summaries, optional sticky PR comments, and fail-closed AI bot gating.
+- **Zero-phone-home CLI attribution & dynamic User-Agent:** Adds standard `?utm_source=mcp_cli` and `?utm_source=github_action` links in human-readable CTA hints (zero telemetry sent) and derives the fetcher `User-Agent` version directly from `package.json`.
+- **Coordinated release workflow:** `publish.yml` now chains Official MCP Registry publication cleanly after npm provenance publication and exact-version npm visibility verification.
+
 ## 2.0.0
 
 Major upgrade: zero-key local SEO/AEO tools, 1-command CLI mode, and full 23-tool hosted workspace bridge (26 tools total).

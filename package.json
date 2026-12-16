@@ -1,6 +1,6 @@
 {
   "name": "theseoagent-mcp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "mcpName": "io.github.jeremy665/theseoagent-mcp",
   "description": "Free zero-key local SEO & AEO audits + 1-command CLI, plus 23 hosted workspace MCP tools for Google Search Console, keyword research, site audits, and CMS publishing.",
   "license": "MIT",
