@@ -35,7 +35,7 @@ jobs:
           }
           const url = `https://registry.npmjs.org/${encodeURIComponent(pkg.name)}/${encodeURIComponent(pkg.version)}`;
           (async () => {
-            for (let attempt = 1; attempt <= 24; attempt++) {
+            for (let attempt = 1; attempt <= 48; attempt++) {
               try {
                 const res = await fetch(url, { headers: { Accept: "application/json" } });
                 if (res.ok) {
@@ -45,11 +45,11 @@ jobs:
                     process.exit(0);
                   }
                 }
-                console.log(`Attempt ${attempt}/24: HTTP ${res.status} waiting for ${url}`);
+                console.log(`Attempt ${attempt}/48: HTTP ${res.status} waiting for ${url}`);
               } catch (err) {
-                console.log(`Attempt ${attempt}/24: error waiting for ${url}: ${err.message}`);
+                console.log(`Attempt ${attempt}/48: error waiting for ${url}: ${err.message}`);
               }
-              await new Promise((r) => setTimeout(r, 5000));
+              await new Promise((r) => setTimeout(r, 10000));
             }
             throw new Error(`Timed out waiting for ${pkg.name}@${pkg.version} on npm`);
           })().catch((err) => {
