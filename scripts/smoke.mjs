@@ -10,7 +10,8 @@
  */
 
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -53,8 +54,14 @@ const EXPECTED_TOOLS = [
 
 const TIMEOUT_MS = 10_000;
 
-const env = { ...process.env };
+const isolatedConfigDir = mkdtempSync(join(tmpdir(), "theseoagent-smoke-"));
+const env = { ...process.env, THESEOAGENT_CONFIG_DIR: isolatedConfigDir };
 delete env.THESEOAGENT_API_KEY; // on purpose: server must serve all 26 tools without a key
+process.on("exit", () => {
+  try {
+    rmSync(isolatedConfigDir, { recursive: true, force: true });
+  } catch {}
+});
 
 const child = spawn(process.execPath, [serverPath], {
   env,

@@ -1,13 +1,22 @@
 /**
- * 1-command CLI mode for theseoagent-mcp v2.0.0:
+ * 1-command CLI mode for theseoagent-mcp v2.1.0:
  *   theseoagent-mcp audit <url> [--json]
  *   theseoagent-mcp ai-check <url> [--json]
  *   theseoagent-mcp compare <url> <comp1> [comp2] [comp3] [--json]
+ *   theseoagent-mcp connect [domain] [--no-browser] [--no-save] [--json]
+ *   theseoagent-mcp status [--json]
+ *   theseoagent-mcp disconnect [--json]
  *   theseoagent-mcp --help | --version
  *
  * When invoked with no args (or "serve"), src/index.ts starts the stdio MCP server instead.
  */
 
+import {
+  normalizeDomainArg,
+  runConnectCommand,
+  runDisconnectCommand,
+  runStatusCommand,
+} from "./connect.js";
 import {
   type AiCrawlersCheckResult,
   type CompareSeoPagesResult,
@@ -62,6 +71,10 @@ export function formatHelp(version: string): string {
     "  theseoagent-mcp ai-check <url> [--json]       Check 9 AI crawlers, llms.txt & AEO schema",
     "  theseoagent-mcp compare <url> <c1> [c2] [c3] [--json]",
     "                                                Compare your page against 1-3 competitors",
+    "  theseoagent-mcp connect [domain]              Connect workspace via 1-click browser approval",
+    "                                                Flags: --no-browser, --no-save, --json",
+    "  theseoagent-mcp status [--json]               Show workspace connection status",
+    "  theseoagent-mcp disconnect [--json]           Remove locally saved credentials",
     "  theseoagent-mcp --version                     Print version",
     "  theseoagent-mcp --help                        Show this help",
     "",
@@ -69,10 +82,11 @@ export function formatHelp(version: string): string {
     "  audit, ai-check, and compare run locally with zero API key and zero signup.",
     "",
     "MCP SETUP:",
-    "  Claude Code:  claude mcp add theseoagent -- npx -y theseoagent-mcp",
-    "  Hosted OAuth: https://claude.ai/directory/connectors/the-seo-agent",
-    `  API Keys:     ${CLI_API_KEYS_URL} (set THESEOAGENT_API_KEY)`,
-    `  Connect MCP:  ${CLI_CONNECT_MCP_URL}`,
+    "  1-Command Connect: npx -y theseoagent-mcp connect yoursite.com",
+    "  Claude Code:       claude mcp add theseoagent -- npx -y theseoagent-mcp",
+    "  Hosted OAuth:      https://claude.ai/directory/connectors/the-seo-agent",
+    `  API Keys:          ${CLI_API_KEYS_URL} (or set THESEOAGENT_API_KEY)`,
+    `  Connect MCP:       ${CLI_CONNECT_MCP_URL}`,
   ].join("\n");
 }
 
@@ -134,7 +148,11 @@ export function formatAuditReport(res: QuickSeoAuditResult): string {
     }
   }
   lines.push("");
+  const auditedHost = normalizeDomainArg(res.final_url);
   lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
+  lines.push(
+    `Connect this site: npx theseoagent-mcp connect${auditedHost ? ` ${auditedHost}` : ""}`,
+  );
   lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
@@ -195,7 +213,11 @@ export function formatAiCheckReport(res: AiCrawlersCheckResult): string {
     lines.push(`  - ${rec}`);
   }
   lines.push("");
+  const checkedHost = normalizeDomainArg(res.final_url);
   lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
+  lines.push(
+    `Connect this site: npx theseoagent-mcp connect${checkedHost ? ` ${checkedHost}` : ""}`,
+  );
   lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
@@ -312,7 +334,11 @@ export function formatCompareReport(res: CompareSeoPagesResult): string {
     lines.push(`  - ${gap}`);
   }
   lines.push("");
+  const comparedHost = normalizeDomainArg(res.your_page.final_url);
   lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
+  lines.push(
+    `Connect this site: npx theseoagent-mcp connect${comparedHost ? ` ${comparedHost}` : ""}`,
+  );
   lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
@@ -345,6 +371,57 @@ export async function runCli(argv: string[], version: string): Promise<number> {
   };
 
   try {
+    if (first === "connect") {
+      const rest = argv.slice(1);
+      let domainArg: string | undefined;
+      let agentName: string | undefined;
+      let noBrowser = false;
+      let noSave = false;
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i]!;
+        if (arg === "--json") continue;
+        if (arg === "--no-browser") {
+          noBrowser = true;
+          continue;
+        }
+        if (arg === "--no-save") {
+          noSave = true;
+          continue;
+        }
+        if (arg === "--name" && rest[i + 1]) {
+          agentName = rest[++i]!;
+          continue;
+        }
+        if (arg.startsWith("-")) {
+          return printError(
+            "invalid_flag",
+            `Unknown flag "${arg}". Usage: theseoagent-mcp connect [domain] [--no-browser] [--no-save] [--json]`,
+          );
+        }
+        if (!domainArg) {
+          domainArg = arg;
+        }
+      }
+      return await runConnectCommand(
+        {
+          domain: domainArg,
+          agentName,
+          noBrowser,
+          noSave,
+          json: jsonFlag,
+        },
+        version,
+      );
+    }
+
+    if (first === "status") {
+      return runStatusCommand(jsonFlag);
+    }
+
+    if (first === "disconnect" || first === "logout") {
+      return runDisconnectCommand(jsonFlag);
+    }
+
     if (first === "audit") {
       const targetUrl = positionals[0];
       if (!targetUrl) {
@@ -395,6 +472,57 @@ export async function runCli(argv: string[], version: string): Promise<number> {
           : `${formatCompareReport(result)}\n`,
       );
       return 0;
+    }
+
+    if (first === "connect") {
+      const rest = argv.slice(1);
+      let domainArg: string | undefined;
+      let agentName: string | undefined;
+      let noBrowser = false;
+      let noSave = false;
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i]!;
+        if (arg === "--json") continue;
+        if (arg === "--no-browser") {
+          noBrowser = true;
+          continue;
+        }
+        if (arg === "--no-save") {
+          noSave = true;
+          continue;
+        }
+        if (arg === "--name" && rest[i + 1]) {
+          agentName = rest[++i]!;
+          continue;
+        }
+        if (arg.startsWith("-")) {
+          return printError(
+            "invalid_flag",
+            `Unknown flag "${arg}". Usage: theseoagent-mcp connect [domain] [--no-browser] [--no-save] [--json]`,
+          );
+        }
+        if (!domainArg) {
+          domainArg = arg;
+        }
+      }
+      return await runConnectCommand(
+        {
+          domain: domainArg,
+          agentName,
+          noBrowser,
+          noSave,
+          json: jsonFlag,
+        },
+        version,
+      );
+    }
+
+    if (first === "status") {
+      return runStatusCommand(jsonFlag);
+    }
+
+    if (first === "disconnect" || first === "logout") {
+      return runDisconnectCommand(jsonFlag);
     }
 
     process.stderr.write(

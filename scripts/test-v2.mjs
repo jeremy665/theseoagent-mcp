@@ -13,8 +13,19 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,8 +33,23 @@ const PKG_VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ).version;
 
-import { callHostedMcpTool, parseSseJsonRpc } from "../dist/hosted-bridge.js";
+import {
+  callHostedMcpTool,
+  getApiKeySource,
+  parseSseJsonRpc,
+} from "../dist/hosted-bridge.js";
 import { CLI_API_KEYS_URL, CLI_CONNECT_MCP_URL } from "../dist/cli.js";
+import {
+  isApprovedConnectUrl,
+  resolveConnectApiOrigin,
+  runConnectCommand,
+} from "../dist/connect.js";
+import {
+  clearCredentials,
+  loadSavedCredentials,
+  maskApiKey,
+  saveCredentials,
+} from "../dist/credentials.js";
 import {
   AI_CRAWLERS,
   checkAiCrawlers,
@@ -56,9 +82,22 @@ async function test(name, fn) {
   }
 }
 
+const ISOLATED_EMPTY_CONFIG_DIR = mkdtempSync(
+  join(tmpdir(), "theseoagent-test-empty-"),
+);
+process.on("exit", () => {
+  try {
+    rmSync(ISOLATED_EMPTY_CONFIG_DIR, { recursive: true, force: true });
+  } catch {}
+});
+
 function runCliProc(args, envOverrides = {}) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, ...envOverrides };
+    const env = {
+      ...process.env,
+      THESEOAGENT_CONFIG_DIR: ISOLATED_EMPTY_CONFIG_DIR,
+      ...envOverrides,
+    };
     delete env.THESEOAGENT_API_KEY;
     const child = spawn(process.execPath, [binPath, ...args], {
       env,
@@ -753,6 +792,7 @@ await test("MCP stdio E2E: initialize, 26 tools w/ annotations, free tools work 
     });
     assert.equal(hostedCall.isError, true);
     assert.ok(hostedCall.content[0].text.includes("quick_seo_audit"));
+    assert.ok(hostedCall.content[0].text.includes("npx theseoagent-mcp connect"));
     assert.ok(
       hostedCall.content[0].text.includes(
         "https://www.theseoagent.ai/settings/api-keys",
@@ -766,6 +806,292 @@ await test("MCP stdio E2E: initialize, 26 tools w/ annotations, free tools work 
     );
   } finally {
     child.kill();
+  }
+});
+
+// 6b. Secure credential storage, origin pinning, and `connect` / `status` / `disconnect` E2E
+await test("connect flow polls sign_in -> review -> awaiting_payment -> 429 -> approved, saves 0600 credentials, sends setup probe header, and never leaks raw key", async () => {
+  const cfgDir = mkdtempSync(join(tmpdir(), "theseoagent-connect-test-"));
+  const prevConfigDir = process.env.THESEOAGENT_CONFIG_DIR;
+  const prevApiBase = process.env.THESEOAGENT_API_BASE_URL;
+  const prevMcpUrl = process.env.THESEOAGENT_MCP_URL;
+  const prevKey = process.env.THESEOAGENT_API_KEY;
+
+  const issuedKey = ["sk", "live", "fixtureConnect9876543210"].join("_");
+  let pollStep = 0;
+  let receivedSetupProbeHeader = null;
+  let receivedCreateBody = null;
+
+  const mockServer = http.createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/api/v1/agent-connect") {
+      let body = "";
+      req.on("data", (c) => (body += c.toString()));
+      req.on("end", () => {
+        receivedCreateBody = JSON.parse(body || "{}");
+        const addr = mockServer.address();
+        const origin = `http://127.0.0.1:${addr.port}`;
+        res.writeHead(201, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            sessionId: "ac_testsession12345678",
+            connectUrl: `${origin}/connect/agent/ac_testsession12345678`,
+            userCode: "SEO-4829",
+            pollToken: "a".repeat(64),
+            intervalSeconds: 1,
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          }),
+        );
+      });
+      return;
+    }
+
+    if (req.method === "GET" && req.url?.startsWith("/api/v1/agent-connect/")) {
+      pollStep += 1;
+      if (pollStep === 1) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "pending", stage: "sign_in" }));
+        return;
+      }
+      if (pollStep === 2) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "pending", stage: "review" }));
+        return;
+      }
+      if (pollStep === 3) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "awaiting_payment", stage: "checkout" }));
+        return;
+      }
+      if (pollStep === 4) {
+        res.writeHead(429, {
+          "Content-Type": "application/json",
+          "Retry-After": "1",
+        });
+        res.end(JSON.stringify({ ok: false, error: "rate_limited" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: "approved",
+          stage: "approved",
+          projectId: "11111111-1111-4111-8111-111111111111",
+          domain: "acme-connect.example",
+          apiKey: issuedKey,
+          mcpUrl: "https://www.theseoagent.ai/mcp",
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "POST" && req.url === "/mcp") {
+      receivedSetupProbeHeader = req.headers["x-seoagent-setup-probe"] ?? null;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  status: "ok",
+                  site: { domain: "acme-connect.example" },
+                }),
+              },
+            ],
+          },
+        }),
+      );
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+  const { port } = mockServer.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    process.env.THESEOAGENT_CONFIG_DIR = cfgDir;
+    process.env.THESEOAGENT_API_BASE_URL = baseUrl;
+    delete process.env.THESEOAGENT_API_KEY;
+    delete process.env.THESEOAGENT_MCP_URL;
+
+    // Untrusted override must be rejected
+    process.env.THESEOAGENT_API_BASE_URL = "https://evil.example";
+    assert.throws(() => resolveConnectApiOrigin());
+    assert.equal(
+      isApprovedConnectUrl("https://evil.example/connect/agent/ac_12345678", "https://www.theseoagent.ai"),
+      false,
+    );
+    assert.equal(
+      isApprovedConnectUrl("https://www.theseoagent.ai/connect/agent/ac_12345678", "https://www.theseoagent.ai"),
+      true,
+    );
+    process.env.THESEOAGENT_API_BASE_URL = baseUrl;
+
+    // Run connect via CLI subprocess with --no-browser --json (using fast local mock)
+    const conn = await runCliProc(
+      ["connect", "https://www.acme-connect.example/blog", "--no-browser", "--json"],
+      {
+        THESEOAGENT_CONFIG_DIR: cfgDir,
+        THESEOAGENT_API_BASE_URL: baseUrl,
+      },
+    );
+    assert.equal(conn.code, 0, `connect failed: ${conn.stderr}\n${conn.stdout}`);
+    assert.equal(receivedCreateBody?.domain, "acme-connect.example");
+    assert.equal(receivedSetupProbeHeader, "1");
+    assert.ok(!conn.stdout.includes(issuedKey), "Raw API key must NEVER be printed to stdout");
+    assert.ok(!conn.stderr.includes(issuedKey), "Raw API key must NEVER be printed to stderr");
+    const parsedConn = JSON.parse(conn.stdout);
+    assert.equal(parsedConn.ok, true);
+    assert.equal(parsedConn.domain, "acme-connect.example");
+    assert.equal(parsedConn.verified, true);
+    assert.equal(parsedConn.keyMasked, maskApiKey(issuedKey));
+
+    // Verify file mode 0600 on POSIX and saved credentials load cleanly
+    const credPath = join(cfgDir, "credentials.json");
+    assert.equal(existsSync(credPath), true);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(credPath).mode & 0o777, 0o600);
+    }
+    const loaded = loadSavedCredentials();
+    assert.equal(loaded.credentials?.apiKey, issuedKey);
+    assert.equal(getApiKeySource().source, "file");
+
+    // Saved production credentials must NEVER be sent to a custom THESEOAGENT_MCP_URL
+    process.env.THESEOAGENT_MCP_URL = "https://untrusted.example/mcp";
+    assert.equal(getApiKeySource().apiKey, null);
+    delete process.env.THESEOAGENT_MCP_URL;
+
+    // status and disconnect subcommands
+    const stRes = await runCliProc(["status", "--json"], { THESEOAGENT_CONFIG_DIR: cfgDir });
+    assert.equal(stRes.code, 0);
+    const stJson = JSON.parse(stRes.stdout);
+    assert.equal(stJson.connected, true);
+    assert.equal(stJson.domain, "acme-connect.example");
+    assert.ok(!stRes.stdout.includes(issuedKey));
+
+    // Reject overly permissive mode 0644 on POSIX
+    if (process.platform !== "win32") {
+      chmodSync(credPath, 0o644);
+      const unsafeLoaded = loadSavedCredentials();
+      assert.equal(unsafeLoaded.credentials, null);
+      assert.match(unsafeLoaded.warning ?? "", /insecure permissions/i);
+      chmodSync(credPath, 0o600);
+    }
+
+    const discRes = await runCliProc(["disconnect", "--json"], { THESEOAGENT_CONFIG_DIR: cfgDir });
+    assert.equal(discRes.code, 0);
+    assert.equal(JSON.parse(discRes.stdout).removed, true);
+    assert.equal(existsSync(credPath), false);
+
+    // Symlink credentials file must be refused
+    const targetFile = join(cfgDir, "other.json");
+    writeFileSync(targetFile, "{}");
+    symlinkSync(targetFile, credPath);
+    assert.throws(() =>
+      saveCredentials({
+        apiKey: issuedKey,
+        domain: "acme.example",
+        projectId: null,
+        mcpUrl: "https://www.theseoagent.ai/mcp",
+      }),
+    );
+    clearCredentials; // ensure import stays referenced
+  } finally {
+    mockServer.close();
+    if (prevConfigDir === undefined) delete process.env.THESEOAGENT_CONFIG_DIR;
+    else process.env.THESEOAGENT_CONFIG_DIR = prevConfigDir;
+    if (prevApiBase === undefined) delete process.env.THESEOAGENT_API_BASE_URL;
+    else process.env.THESEOAGENT_API_BASE_URL = prevApiBase;
+    if (prevMcpUrl === undefined) delete process.env.THESEOAGENT_MCP_URL;
+    else process.env.THESEOAGENT_MCP_URL = prevMcpUrl;
+    if (prevKey === undefined) delete process.env.THESEOAGENT_API_KEY;
+    else process.env.THESEOAGENT_API_KEY = prevKey;
+    rmSync(cfgDir, { recursive: true, force: true });
+  }
+});
+
+// 6c. Connect failure modes: denied & approved-without-key never claim success
+await test("connect handles denied and approved-with-null-key cleanly with non-zero exit", async () => {
+  const cfgDir = mkdtempSync(join(tmpdir(), "theseoagent-connect-err-"));
+  const prevConfigDir = process.env.THESEOAGENT_CONFIG_DIR;
+  const prevApiBase = process.env.THESEOAGENT_API_BASE_URL;
+  let mode = "denied";
+
+  const mockServer = http.createServer((req, res) => {
+    const addr = mockServer.address();
+    const origin = `http://127.0.0.1:${addr.port}`;
+    if (req.method === "POST" && req.url === "/api/v1/agent-connect") {
+      res.writeHead(201, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          sessionId: "ac_errsession12345678",
+          connectUrl: `${origin}/connect/agent/ac_errsession12345678`,
+          userCode: "SEO-1111",
+          pollToken: "b".repeat(64),
+          intervalSeconds: 1,
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        }),
+      );
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith("/api/v1/agent-connect/")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (mode === "denied") {
+        res.end(JSON.stringify({ status: "denied", stage: "denied" }));
+      } else {
+        res.end(
+          JSON.stringify({
+            status: "approved",
+            stage: "approved",
+            domain: "acme.example",
+            apiKey: null,
+            keyDelivered: true,
+          }),
+        );
+      }
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+  const { port } = mockServer.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    process.env.THESEOAGENT_CONFIG_DIR = cfgDir;
+    process.env.THESEOAGENT_API_BASE_URL = baseUrl;
+
+    const deniedCode = await runConnectCommand(
+      { noBrowser: true, json: true, pollIntervalMsOverride: 25, maxWaitMs: 5000 },
+      PKG_VERSION,
+    );
+    assert.equal(deniedCode, 1);
+
+    mode = "null_key";
+    const nullKeyCode = await runConnectCommand(
+      { noBrowser: true, json: true, pollIntervalMsOverride: 25, maxWaitMs: 5000 },
+      PKG_VERSION,
+    );
+    assert.equal(nullKeyCode, 1);
+    assert.equal(existsSync(join(cfgDir, "credentials.json")), false);
+  } finally {
+    mockServer.close();
+    if (prevConfigDir === undefined) delete process.env.THESEOAGENT_CONFIG_DIR;
+    else process.env.THESEOAGENT_CONFIG_DIR = prevConfigDir;
+    if (prevApiBase === undefined) delete process.env.THESEOAGENT_API_BASE_URL;
+    else process.env.THESEOAGENT_API_BASE_URL = prevApiBase;
+    rmSync(cfgDir, { recursive: true, force: true });
   }
 });
 

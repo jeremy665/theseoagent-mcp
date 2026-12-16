@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0
+
+1-command browser workspace connection (`connect`, `status`, `disconnect`) with secure local credential storage.
+
+- **`npx theseoagent-mcp connect [domain]`:** Reuses the hosted Agent Connect browser approval flow (`POST /api/v1/agent-connect`) with verification code display, safe browser launch (`--no-browser` for SSH/headless), polling across sign-in/review/checkout, and setup verification (`X-SEOAgent-Setup-Probe: 1`).
+- **Secure local credential persistence:** Atomically saves the approved workspace key in user-private config storage (`~/.config/theseoagent-mcp/credentials.json` on POSIX with `0700`/`0600` permissions; `%APPDATA%\theseoagent-mcp\credentials.json` on Windows). Rejects symlinks and overly permissive modes, never prints raw keys to terminal output, and never sends saved production credentials to a custom `THESEOAGENT_MCP_URL`.
+- **Automatic stdio bridge pickup + lifecycle commands:** `theseoagent-mcp` stdio MCP mode checks `THESEOAGENT_API_KEY` first and falls back to saved credentials automatically so Claude Code, Cursor, and VS Code unlock all 23 hosted workspace tools with zero manual key pasting. Added `status` and `disconnect` subcommands plus `Connect this site: npx theseoagent-mcp connect <host>` follow-ups after local CLI audits.
+
 ## 2.0.1
 
 Patch release: RFC 9309 robots.txt verification hardening, zero-key GitHub Action, CLI attribution links, and coordinated registry publishing.

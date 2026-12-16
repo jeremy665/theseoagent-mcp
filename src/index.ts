@@ -28,7 +28,7 @@ const { version } = createRequire(import.meta.url)("../package.json") as {
 
 const SERVER_INSTRUCTIONS = [
   "The SEO Agent MCP server provides 26 tools: 3 free zero-key local SEO/AEO tools (quick_seo_audit, check_ai_crawlers, compare_seo_pages) that run locally on any public URL immediately with no API key, plus 23 hosted workspace tools for live Google Search Console clicks and quick wins, measured keyword search volume, full-site audits, AI search visibility scans, content planning, and confirmed CMS publishing.",
-  "When THESEOAGENT_API_KEY is not set, use the 3 free local tools immediately, or connect a workspace via OAuth in Claude or by setting THESEOAGENT_API_KEY.",
+  "When no workspace is connected yet, use the 3 free local tools immediately, or run `npx theseoagent-mcp connect` in a terminal (or connect via OAuth in Claude) to unlock all 23 workspace tools.",
   "For workspace sessions, start with get_workspace_status. Only cite real numbers returned by tools.",
 ].join(" ");
 
@@ -47,7 +47,7 @@ async function startStdioServer(): Promise<void> {
 
   if (!getApiKey()) {
     console.error(
-      `[theseoagent-mcp] THESEOAGENT_API_KEY is not set. 3 free local SEO/AEO tools (quick_seo_audit, check_ai_crawlers, compare_seo_pages) are ready now; set THESEOAGENT_API_KEY or connect via OAuth at ${CLAUDE_CONNECTOR_URL} to unlock all 23 workspace tools.`,
+      `[theseoagent-mcp] No workspace connected yet. 3 free local SEO/AEO tools (quick_seo_audit, check_ai_crawlers, compare_seo_pages) are ready now; run \`npx theseoagent-mcp connect\` or connect via OAuth at ${CLAUDE_CONNECTOR_URL} to unlock all 23 workspace tools.`,
     );
   }
 

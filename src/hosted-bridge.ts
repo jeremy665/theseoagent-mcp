@@ -8,6 +8,7 @@
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { loadSavedCredentials } from "./credentials.js";
 
 export const DEFAULT_HOSTED_MCP_URL = "https://www.theseoagent.ai/mcp";
 export const CLAUDE_CONNECTOR_URL =
@@ -16,14 +17,35 @@ export const API_KEYS_URL = "https://www.theseoagent.ai/settings/api-keys";
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const BRIDGE_TIMEOUT_MS = 120_000;
 
-export function getApiKey(): string | null {
-  const key = process.env.THESEOAGENT_API_KEY?.trim();
-  return key && key.length > 0 ? key : null;
-}
-
 export function getHostedMcpUrl(): string {
   const custom = process.env.THESEOAGENT_MCP_URL?.trim();
   return custom && custom.length > 0 ? custom : DEFAULT_HOSTED_MCP_URL;
+}
+
+/**
+ * Resolves explicit THESEOAGENT_API_KEY first, then saved local credentials
+ * ONLY when talking to the canonical production MCP endpoint (never leaks
+ * saved production credentials to a custom THESEOAGENT_MCP_URL).
+ */
+export function getApiKeySource(): {
+  apiKey: string | null;
+  source: "env" | "file" | "none";
+} {
+  const envKey = process.env.THESEOAGENT_API_KEY?.trim();
+  if (envKey && envKey.length > 0) {
+    return { apiKey: envKey, source: "env" };
+  }
+  if (getHostedMcpUrl() === DEFAULT_HOSTED_MCP_URL) {
+    const saved = loadSavedCredentials();
+    if (saved.credentials?.apiKey) {
+      return { apiKey: saved.credentials.apiKey, source: "file" };
+    }
+  }
+  return { apiKey: null, source: "none" };
+}
+
+export function getApiKey(): string | null {
+  return getApiKeySource().apiKey;
 }
 
 export function jsonToolResult(
@@ -47,6 +69,7 @@ export function missingApiKeyResult(toolName: string): CallToolResult {
         tools: ["quick_seo_audit", "check_ai_crawlers", "compare_seo_pages"],
       },
       connect_workspace: {
+        one_command_cli: "npx theseoagent-mcp connect",
         oauth_claude: CLAUDE_CONNECTOR_URL,
         hosted_mcp: DEFAULT_HOSTED_MCP_URL,
         mint_api_key: API_KEYS_URL,
