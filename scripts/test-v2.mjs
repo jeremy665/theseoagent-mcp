@@ -820,6 +820,7 @@ await test("connect flow polls sign_in -> review -> awaiting_payment -> 429 -> a
   const issuedKey = ["sk", "live", "fixtureConnect9876543210"].join("_");
   let pollStep = 0;
   let receivedSetupProbeHeader = null;
+  let receivedProbeSiteArg = null;
   let receivedCreateBody = null;
 
   const mockServer = http.createServer((req, res) => {
@@ -887,24 +888,35 @@ await test("connect flow polls sign_in -> review -> awaiting_payment -> 429 -> a
 
     if (req.method === "POST" && req.url === "/mcp") {
       receivedSetupProbeHeader = req.headers["x-seoagent-setup-probe"] ?? null;
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          result: {
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify({
-                  status: "ok",
-                  site: { domain: "acme-connect.example" },
-                }),
-              },
-            ],
-          },
-        }),
-      );
+      let mcpBody = "";
+      req.on("data", (c) => (mcpBody += c.toString()));
+      req.on("end", () => {
+        const rpc = JSON.parse(mcpBody || "{}");
+        receivedProbeSiteArg = rpc?.params?.arguments?.site ?? null;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    status: "ok",
+                    // Simulate multi-site workspace where sites[0] is a different domain
+                    // so connect must preserve the browser-approved project's domain.
+                    sites: [
+                      { domain: "other-first.example" },
+                      { domain: "acme-connect.example" },
+                    ],
+                  }),
+                },
+              ],
+            },
+          }),
+        );
+      });
       return;
     }
 
@@ -946,6 +958,7 @@ await test("connect flow polls sign_in -> review -> awaiting_payment -> 429 -> a
     assert.equal(conn.code, 0, `connect failed: ${conn.stderr}\n${conn.stdout}`);
     assert.equal(receivedCreateBody?.domain, "acme-connect.example");
     assert.equal(receivedSetupProbeHeader, "1");
+    assert.equal(receivedProbeSiteArg, "acme-connect.example");
     assert.ok(!conn.stdout.includes(issuedKey), "Raw API key must NEVER be printed to stdout");
     assert.ok(!conn.stderr.includes(issuedKey), "Raw API key must NEVER be printed to stderr");
     const parsedConn = JSON.parse(conn.stdout);

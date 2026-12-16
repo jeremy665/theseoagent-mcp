@@ -474,57 +474,6 @@ export async function runCli(argv: string[], version: string): Promise<number> {
       return 0;
     }
 
-    if (first === "connect") {
-      const rest = argv.slice(1);
-      let domainArg: string | undefined;
-      let agentName: string | undefined;
-      let noBrowser = false;
-      let noSave = false;
-      for (let i = 0; i < rest.length; i++) {
-        const arg = rest[i]!;
-        if (arg === "--json") continue;
-        if (arg === "--no-browser") {
-          noBrowser = true;
-          continue;
-        }
-        if (arg === "--no-save") {
-          noSave = true;
-          continue;
-        }
-        if (arg === "--name" && rest[i + 1]) {
-          agentName = rest[++i]!;
-          continue;
-        }
-        if (arg.startsWith("-")) {
-          return printError(
-            "invalid_flag",
-            `Unknown flag "${arg}". Usage: theseoagent-mcp connect [domain] [--no-browser] [--no-save] [--json]`,
-          );
-        }
-        if (!domainArg) {
-          domainArg = arg;
-        }
-      }
-      return await runConnectCommand(
-        {
-          domain: domainArg,
-          agentName,
-          noBrowser,
-          noSave,
-          json: jsonFlag,
-        },
-        version,
-      );
-    }
-
-    if (first === "status") {
-      return runStatusCommand(jsonFlag);
-    }
-
-    if (first === "disconnect" || first === "logout") {
-      return runDisconnectCommand(jsonFlag);
-    }
-
     process.stderr.write(
       `Unknown command: ${first}\n\n${formatHelp(version)}\n`,
     );

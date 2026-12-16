@@ -165,6 +165,7 @@ async function verifyConnectedWorkspace(args: {
   origin: string;
   apiKey: string;
   version: string;
+  domain?: string | null;
 }): Promise<{ ok: boolean; domain?: string | null }> {
   const mcpUrl =
     args.origin === CANONICAL_API_ORIGIN
@@ -188,7 +189,7 @@ async function verifyConnectedWorkspace(args: {
         method: "tools/call",
         params: {
           name: "get_workspace_status",
-          arguments: {},
+          arguments: args.domain ? { site: args.domain } : {},
         },
       }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -520,8 +521,11 @@ export async function runConnectCommand(
           origin,
           apiKey: rawKey,
           version,
+          domain: resolvedDomain,
         });
-        const finalDomain = probe.domain ?? resolvedDomain;
+        // Preserve the browser-approved project's domain first so multi-site
+        // workspaces never misreport sites[0] paired with a different projectId.
+        const finalDomain = resolvedDomain ?? probe.domain ?? null;
 
         log("");
         log(

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1
+
+Patch release: multi-site `connect` verification fix and CLI cleanup.
+
+- **Multi-site `connect` domain accuracy:** Readiness probe now passes the browser-approved `site` to `get_workspace_status` and preserves the approved project's domain rather than falling back to the first site in a multi-site workspace summary.
+- **SSE & CLI cleanup:** Parses both JSON and `text/event-stream` responses during setup verification and removes duplicate unreachable CLI command branches.
+
 ## 2.1.0
 
 1-command browser workspace connection (`connect`, `status`, `disconnect`) with secure local credential storage.
