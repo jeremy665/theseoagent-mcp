@@ -26,9 +26,158 @@ export interface LocalToolOptions {
 }
 
 export const WORKSPACE_UPGRADE = {
-  note: "For live Google Search Console clicks, measured search volume, full-site crawls, and CMS publishing, connect a workspace via OAuth in Claude (https://claude.ai/directory/connectors/the-seo-agent) or set THESEOAGENT_API_KEY.",
+  note: "For live Google Search Console clicks, measured search volume, full-site crawls, and CMS publishing, connect a workspace via OAuth in Claude (https://claude.ai/directory/connectors/the-seo-agent), ChatGPT (https://www.theseoagent.ai/go/chatgpt-plugin), or set THESEOAGENT_API_KEY.",
   hosted_mcp: "https://www.theseoagent.ai/mcp",
 } as const;
+
+export const CLAUDE_CONNECTOR_GO_URL =
+  "https://www.theseoagent.ai/go/claude-connector";
+export const CHATGPT_PLUGIN_GO_URL =
+  "https://www.theseoagent.ai/go/chatgpt-plugin";
+
+export type LocalSeoToolName =
+  | "quick_seo_audit"
+  | "check_ai_crawlers"
+  | "compare_seo_pages";
+
+export interface ContextualNextAction {
+  tool: LocalSeoToolName;
+  domain: string | null;
+  summary: string;
+  cli_command: string;
+  recommended_hosted_tools: readonly string[];
+  hosted_mcp: string;
+  claude_connector: string;
+  chatgpt_plugin: string;
+}
+
+const DISALLOWED_CONNECT_HOSTS = new Set([
+  "example.com",
+  "example.org",
+  "example.net",
+  "acme.com",
+  "acme.io",
+  "mysite.com",
+  "yoursite.com",
+  "yourdomain.com",
+  "domain.com",
+  "website.com",
+  "test.com",
+  "demo.com",
+  "foo.com",
+  "bar.com",
+  "theseoagent.ai",
+  "stripe.com",
+  "linear.app",
+]);
+
+const DISALLOWED_CONNECT_TLDS = new Set([
+  "local",
+  "localhost",
+  "internal",
+  "invalid",
+  "test",
+  "example",
+  "arpa",
+]);
+
+const VALID_PUBLIC_HOST_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+/**
+ * Extract a clean public domain suitable for `npx theseoagent-mcp connect <domain>`.
+ * Returns null for sample/placeholder/self domains, localhost, reserved TLDs,
+ * and IP literals so follow-up commands never suggest connecting junk domains.
+ */
+export function extractConnectableDomain(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  const host = parsed.hostname
+    .toLowerCase()
+    .replace(/^www\./, "")
+    .replace(/\.+$/, "");
+  if (!host || host.length > 253 || !VALID_PUBLIC_HOST_RE.test(host)) {
+    return null;
+  }
+  const labels = host.split(".");
+  const tld = labels[labels.length - 1] ?? "";
+  // Reject IPv4 literals (all-numeric TLD) and reserved local/test TLDs.
+  if (!/^[a-z]{2,}$/.test(tld) || DISALLOWED_CONNECT_TLDS.has(tld)) {
+    return null;
+  }
+  if (
+    DISALLOWED_CONNECT_HOSTS.has(host) ||
+    Array.from(DISALLOWED_CONNECT_HOSTS).some((blocked) =>
+      host.endsWith(`.${blocked}`),
+    )
+  ) {
+    return null;
+  }
+  return host;
+}
+
+export function buildContextualNextAction(
+  tool: LocalSeoToolName,
+  finalUrl: string,
+): ContextualNextAction {
+  const domain = extractConnectableDomain(finalUrl);
+  const targetLabel = domain ?? "your site";
+  const cliCommand = domain
+    ? `npx theseoagent-mcp connect ${domain}`
+    : "npx theseoagent-mcp connect";
+
+  if (tool === "quick_seo_audit") {
+    return {
+      tool,
+      domain,
+      summary: `Run a full-site crawl and prioritized technical fix plan for ${targetLabel}.`,
+      cli_command: cliCommand,
+      recommended_hosted_tools: [
+        "start_site_audit",
+        "get_site_audit",
+        "get_seo_opportunities",
+      ],
+      hosted_mcp: WORKSPACE_UPGRADE.hosted_mcp,
+      claude_connector: CLAUDE_CONNECTOR_GO_URL,
+      chatgpt_plugin: CHATGPT_PLUGIN_GO_URL,
+    };
+  }
+
+  if (tool === "check_ai_crawlers") {
+    return {
+      tool,
+      domain,
+      summary: `Measure live AI search citations and competitor visibility for ${targetLabel}.`,
+      cli_command: cliCommand,
+      recommended_hosted_tools: ["get_ai_visibility", "get_workspace_status"],
+      hosted_mcp: WORKSPACE_UPGRADE.hosted_mcp,
+      claude_connector: CLAUDE_CONNECTOR_GO_URL,
+      chatgpt_plugin: CHATGPT_PLUGIN_GO_URL,
+    };
+  }
+
+  return {
+    tool,
+    domain,
+    summary: `Research missing keywords and prepare an SEO content brief for ${targetLabel}.`,
+    cli_command: cliCommand,
+    recommended_hosted_tools: [
+      "research_keywords",
+      "get_article_brief",
+      "add_to_plan",
+    ],
+    hosted_mcp: WORKSPACE_UPGRADE.hosted_mcp,
+    claude_connector: CLAUDE_CONNECTOR_GO_URL,
+    chatgpt_plugin: CHATGPT_PLUGIN_GO_URL,
+  };
+}
 
 export interface AiCrawlerSpec {
   name: string;
@@ -864,6 +1013,7 @@ export interface QuickSeoAuditResult {
     warning: number;
     pass: number;
   };
+  next_action: ContextualNextAction;
   workspace_upgrade: typeof WORKSPACE_UPGRADE;
 }
 
@@ -1295,6 +1445,7 @@ export async function quickSeoAudit(
     sitemap_xml: sitemap,
     issues,
     issue_counts: issueCounts,
+    next_action: buildContextualNextAction("quick_seo_audit", pageRes.finalUrl),
     workspace_upgrade: WORKSPACE_UPGRADE,
   };
 }
@@ -1345,6 +1496,7 @@ export interface AiCrawlersCheckResult {
     all_jsonld_types: string[];
   };
   recommendations: string[];
+  next_action: ContextualNextAction;
   workspace_upgrade: typeof WORKSPACE_UPGRADE;
 }
 
@@ -1529,6 +1681,7 @@ export async function checkAiCrawlers(
       all_jsonld_types: allJsonLdTypes,
     },
     recommendations,
+    next_action: buildContextualNextAction("check_ai_crawlers", pageRes.finalUrl),
     workspace_upgrade: WORKSPACE_UPGRADE,
   };
 }
@@ -1611,6 +1764,7 @@ export interface CompareSeoPagesResult {
     };
     priority_gaps: string[];
   };
+  next_action: ContextualNextAction;
   workspace_upgrade: typeof WORKSPACE_UPGRADE;
 }
 
@@ -1819,6 +1973,10 @@ export async function compareSeoPages(
       },
       priority_gaps: priorityGaps,
     },
+    next_action: buildContextualNextAction(
+      "compare_seo_pages",
+      yourSnap.final_url,
+    ),
     workspace_upgrade: WORKSPACE_UPGRADE,
   };
 }

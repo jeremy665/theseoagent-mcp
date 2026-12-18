@@ -52,9 +52,11 @@ import {
 } from "../dist/credentials.js";
 import {
   AI_CRAWLERS,
+  buildContextualNextAction,
   checkAiCrawlers,
   compareSeoPages,
   evaluateRobotsForCrawler,
+  extractConnectableDomain,
   parseRobotsTxt,
   quickSeoAudit,
 } from "../dist/local-seo.js";
@@ -646,31 +648,127 @@ await test("CLI audit, ai-check, compare (text + --json) include UTM CTA and SSR
   assert.equal(auditTxt.code, 0);
   assert.ok(auditTxt.stdout.includes("SEO AUDIT REPORT"));
   assert.ok(auditTxt.stdout.includes("Example Domain"));
+  assert.ok(auditTxt.stdout.includes("NEXT STEP"));
+  assert.ok(
+    !auditTxt.stdout.includes("npx theseoagent-mcp connect example.com"),
+    "Sample domain example.com must never be suggested in connect command",
+  );
+  assert.ok(auditTxt.stdout.includes("npx theseoagent-mcp connect\n"));
   assert.ok(auditTxt.stdout.includes(expectedConnectUrl));
 
   assert.equal(auditJson.code, 0);
   const parsedAudit = JSON.parse(auditJson.stdout);
   assert.equal(parsedAudit.http_status, 200);
   assert.equal(typeof parsedAudit.score_100, "number");
+  assert.equal(parsedAudit.next_action.tool, "quick_seo_audit");
+  assert.equal(parsedAudit.next_action.domain, null);
+  assert.equal(parsedAudit.next_action.cli_command, "npx theseoagent-mcp connect");
 
   assert.equal(aiTxt.code, 0);
   assert.ok(aiTxt.stdout.includes("AI CRAWLERS & AEO CHECK"));
+  assert.ok(aiTxt.stdout.includes("NEXT STEP"));
+  assert.ok(
+    !aiTxt.stdout.includes("npx theseoagent-mcp connect theseoagent.ai"),
+    "Self domain theseoagent.ai must never be suggested in connect command",
+  );
   assert.ok(aiTxt.stdout.includes(expectedConnectUrl));
 
   assert.equal(aiJson.code, 0);
   const parsedAi = JSON.parse(aiJson.stdout);
   assert.equal(parsedAi.crawlers.length, 9);
+  assert.equal(parsedAi.next_action.tool, "check_ai_crawlers");
+  assert.equal(parsedAi.next_action.domain, null);
 
   assert.equal(cmpTxt.code, 0);
   assert.ok(cmpTxt.stdout.includes("SEO PAGE COMPARISON"));
+  assert.ok(cmpTxt.stdout.includes("NEXT STEP"));
   assert.ok(cmpTxt.stdout.includes(expectedConnectUrl));
 
   assert.equal(cmpJson.code, 0);
   const parsedCmp = JSON.parse(cmpJson.stdout);
   assert.equal(parsedCmp.comparison.competitors_audited, 1);
+  assert.equal(parsedCmp.next_action.tool, "compare_seo_pages");
+  assert.equal(parsedCmp.next_action.domain, null);
 
   assert.equal(ssrfBlock.code, 1);
   assert.ok(ssrfBlock.stderr.includes("private_ip"));
+});
+
+// 5b. Contextual next_action domain filtering & task-matched continuation
+await test("extractConnectableDomain and buildContextualNextAction match each tool and reject sample/invalid domains", async () => {
+  assert.equal(extractConnectableDomain("https://www.northwind-app.co/listings"), "northwind-app.co");
+  assert.equal(extractConnectableDomain("https://blog.riverstone-shop.com/guide"), "blog.riverstone-shop.com");
+  assert.equal(extractConnectableDomain("pinecone-studio.io"), "pinecone-studio.io");
+
+  const rejected = [
+    "",
+    "https://example.com",
+    "https://sub.example.org/test",
+    "https://www.theseoagent.ai/pricing",
+    "https://stripe.com",
+    "https://linear.app",
+    "https://acme.com",
+    "https://localhost:3000",
+    "https://127.0.0.1",
+    "https://1.1.1.1",
+    "https://qa-test.invalid",
+    "https://site.local",
+    "ftp://northwind-app.co",
+  ];
+  for (const input of rejected) {
+    assert.equal(
+      extractConnectableDomain(input),
+      null,
+      `Expected extractConnectableDomain(${JSON.stringify(input)}) to return null`,
+    );
+  }
+
+  const auditAction = buildContextualNextAction(
+    "quick_seo_audit",
+    "https://www.northwind-app.co/",
+  );
+  assert.equal(auditAction.domain, "northwind-app.co");
+  assert.equal(auditAction.cli_command, "npx theseoagent-mcp connect northwind-app.co");
+  assert.ok(auditAction.summary.includes("full-site crawl"));
+  assert.ok(auditAction.summary.includes("northwind-app.co"));
+  assert.deepEqual(auditAction.recommended_hosted_tools, [
+    "start_site_audit",
+    "get_site_audit",
+    "get_seo_opportunities",
+  ]);
+  assert.equal(
+    auditAction.chatgpt_plugin,
+    "https://www.theseoagent.ai/go/chatgpt-plugin",
+  );
+
+  const aiAction = buildContextualNextAction(
+    "check_ai_crawlers",
+    "https://pinecone-studio.io/about",
+  );
+  assert.equal(aiAction.domain, "pinecone-studio.io");
+  assert.equal(
+    aiAction.cli_command,
+    "npx theseoagent-mcp connect pinecone-studio.io",
+  );
+  assert.ok(aiAction.summary.includes("AI search citations"));
+  assert.deepEqual(aiAction.recommended_hosted_tools, [
+    "get_ai_visibility",
+    "get_workspace_status",
+  ]);
+
+  const cmpAction = buildContextualNextAction(
+    "compare_seo_pages",
+    "https://example.com/pricing",
+  );
+  assert.equal(cmpAction.domain, null);
+  assert.equal(cmpAction.cli_command, "npx theseoagent-mcp connect");
+  assert.ok(cmpAction.summary.includes("missing keywords"));
+  assert.ok(!cmpAction.summary.includes("example.com"));
+  assert.deepEqual(cmpAction.recommended_hosted_tools, [
+    "research_keywords",
+    "get_article_brief",
+    "add_to_plan",
+  ]);
 });
 
 // 6. Full MCP stdio E2E test (no API key)

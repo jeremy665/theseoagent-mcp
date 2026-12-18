@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+
+Task-matched contextual continuation for the 3 free local CLI & MCP tools, sample-domain filtering, and ChatGPT Plugin links.
+
+- **Task-matched `next_action` continuation:** `quick_seo_audit`, `check_ai_crawlers`, and `compare_seo_pages` remain 100% free and zero-key while returning a structured `next_action` object (`tool`, `domain`, `summary`, `cli_command`, `recommended_hosted_tools`, `hosted_mcp`, `claude_connector`, `chatgpt_plugin`) tailored to the specific audit just completed.
+- **Clean CLI `NEXT STEP` output & sample-domain filtering:** Replaces the generic upgrade footer with a task-specific `NEXT STEP` block (`npx theseoagent-mcp connect <domain>`) and automatically filters out sample, placeholder, self, local, and IP-literal hosts (`example.com`, `theseoagent.ai`, `stripe.com`, `linear.app`, `localhost`, IPs) so follow-up commands never suggest connecting junk domains.
+- **ChatGPT Plugin + Claude Connector links:** Surfaces both official hosted connector entry points in CLI help, tool guidance, and `next_action`.
+
 ## 2.1.1
 
 Patch release: multi-site `connect` verification fix and CLI cleanup.

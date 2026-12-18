@@ -13,6 +13,8 @@ import { loadSavedCredentials } from "./credentials.js";
 export const DEFAULT_HOSTED_MCP_URL = "https://www.theseoagent.ai/mcp";
 export const CLAUDE_CONNECTOR_URL =
   "https://claude.ai/directory/connectors/the-seo-agent";
+export const CHATGPT_PLUGIN_URL =
+  "https://www.theseoagent.ai/go/chatgpt-plugin";
 export const API_KEYS_URL = "https://www.theseoagent.ai/settings/api-keys";
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const BRIDGE_TIMEOUT_MS = 120_000;
@@ -71,6 +73,7 @@ export function missingApiKeyResult(toolName: string): CallToolResult {
       connect_workspace: {
         one_command_cli: "npx theseoagent-mcp connect",
         oauth_claude: CLAUDE_CONNECTOR_URL,
+        oauth_chatgpt: CHATGPT_PLUGIN_URL,
         hosted_mcp: DEFAULT_HOSTED_MCP_URL,
         mint_api_key: API_KEYS_URL,
         env_var: "THESEOAGENT_API_KEY",

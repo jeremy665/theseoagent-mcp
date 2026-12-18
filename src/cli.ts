@@ -12,7 +12,6 @@
  */
 
 import {
-  normalizeDomainArg,
   runConnectCommand,
   runDisconnectCommand,
   runStatusCommand,
@@ -84,7 +83,8 @@ export function formatHelp(version: string): string {
     "MCP SETUP:",
     "  1-Command Connect: npx -y theseoagent-mcp connect yoursite.com",
     "  Claude Code:       claude mcp add theseoagent -- npx -y theseoagent-mcp",
-    "  Hosted OAuth:      https://claude.ai/directory/connectors/the-seo-agent",
+    "  Claude Connector:  https://www.theseoagent.ai/go/claude-connector",
+    "  ChatGPT Plugin:    https://www.theseoagent.ai/go/chatgpt-plugin",
     `  API Keys:          ${CLI_API_KEYS_URL} (or set THESEOAGENT_API_KEY)`,
     `  Connect MCP:       ${CLI_CONNECT_MCP_URL}`,
   ].join("\n");
@@ -148,12 +148,10 @@ export function formatAuditReport(res: QuickSeoAuditResult): string {
     }
   }
   lines.push("");
-  const auditedHost = normalizeDomainArg(res.final_url);
-  lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
-  lines.push(
-    `Connect this site: npx theseoagent-mcp connect${auditedHost ? ` ${auditedHost}` : ""}`,
-  );
-  lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
+  lines.push("NEXT STEP");
+  lines.push(`  ${res.next_action.summary}`);
+  lines.push(`  Connect workspace:  ${res.next_action.cli_command}`);
+  lines.push(`  Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
 
@@ -213,12 +211,10 @@ export function formatAiCheckReport(res: AiCrawlersCheckResult): string {
     lines.push(`  - ${rec}`);
   }
   lines.push("");
-  const checkedHost = normalizeDomainArg(res.final_url);
-  lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
-  lines.push(
-    `Connect this site: npx theseoagent-mcp connect${checkedHost ? ` ${checkedHost}` : ""}`,
-  );
-  lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
+  lines.push("NEXT STEP");
+  lines.push(`  ${res.next_action.summary}`);
+  lines.push(`  Connect workspace:  ${res.next_action.cli_command}`);
+  lines.push(`  Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
 
@@ -334,12 +330,10 @@ export function formatCompareReport(res: CompareSeoPagesResult): string {
     lines.push(`  - ${gap}`);
   }
   lines.push("");
-  const comparedHost = normalizeDomainArg(res.your_page.final_url);
-  lines.push(`Workspace upgrade: ${res.workspace_upgrade.note}`);
-  lines.push(
-    `Connect this site: npx theseoagent-mcp connect${comparedHost ? ` ${comparedHost}` : ""}`,
-  );
-  lines.push(`Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
+  lines.push("NEXT STEP");
+  lines.push(`  ${res.next_action.summary}`);
+  lines.push(`  Connect workspace:  ${res.next_action.cli_command}`);
+  lines.push(`  Connect & API keys: ${CLI_CONNECT_MCP_URL}`);
   return lines.join("\n");
 }
 

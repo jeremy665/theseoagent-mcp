@@ -12,9 +12,10 @@
 
 | Client | Install link | Tools included |
 | --- | --- | --- |
-| **VS Code** | [Install in VS Code (1-click)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522theseoagent%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522theseoagent-mcp%25402.1.0%2522%255D%257D) | 3 free zero-key local tools (+ 23 hosted via `npx theseoagent-mcp connect`) |
+| **VS Code** | [Install in VS Code (1-click)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522theseoagent%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522theseoagent-mcp%25402.2.0%2522%255D%257D) | 3 free zero-key local tools (+ 23 hosted via `npx theseoagent-mcp connect`) |
 | **Cursor** | [Install in Cursor (1-click installer)](https://www.theseoagent.ai/connect/mcp#install-cursor) | 3 free zero-key local tools (+ 23 hosted via `npx theseoagent-mcp connect`) |
 | **Claude.ai & Desktop** | [Connect in Claude (1-click OAuth 2.1)](https://www.theseoagent.ai/go/claude-connector) | All 23 hosted workspace tools (no Node or API key needed) |
+| **ChatGPT** | [Add to ChatGPT (official plugin)](https://www.theseoagent.ai/go/chatgpt-plugin) | All 23 hosted workspace tools (no Node or API key needed) |
 
 ## Quick start: 1-command CLI (zero API key)
 
@@ -89,7 +90,7 @@ Works immediately with **no API key** for the 3 local SEO/AEO tools. Add `THESEO
 
 1-click install (3 free zero-key local tools + 23 hosted via `THESEOAGENT_API_KEY`):
 
-[Install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522theseoagent%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522theseoagent-mcp%25402.1.0%2522%255D%257D)
+[Install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522theseoagent%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522theseoagent-mcp%25402.2.0%2522%255D%257D)
 
 Or add `.vscode/mcp.json` manually (`env` is optional when you run `npx theseoagent-mcp connect`):
 
@@ -99,7 +100,7 @@ Or add `.vscode/mcp.json` manually (`env` is optional when you run `npx theseoag
     "theseoagent": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "theseoagent-mcp@2.1.0"],
+      "args": ["-y", "theseoagent-mcp@2.2.0"],
       "env": {
         "THESEOAGENT_API_KEY": "sk_live_..."
       }
